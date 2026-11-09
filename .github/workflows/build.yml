@@ -244,6 +244,8 @@ jobs:
 
               private int rows, cell, offX, offY;
               private float btnX, btnY, btnR;
+              private float upX, dnX, turnY, turnR;
+              private int upId = -1, dnId = -1;
               private int dx = 1, dy = 0;
               private int pendDx = 1, pendDy = 0;
               private int state = READY;
@@ -294,6 +296,10 @@ jobs:
                   btnX = offX + COLS * cell - btnR - cell * 0.3f;
                   float free = h - (offY + rows * cell);
                   btnY = offY + rows * cell + free / 2f;
+                  turnR = cell * 1.5f;
+                  turnY = btnY;
+                  upX = offX + turnR + cell * 0.3f;
+                  dnX = upX + turnR * 2f + cell * 0.4f;
                   startLevel();
               }
 
@@ -303,7 +309,7 @@ jobs:
                   if (visibility != VISIBLE) {
                       handler.removeCallbacks(loop);
                       if (state == PLAY) state = READY; // пауза при сворачивании
-                      boosting = false; boostId = -1; steerId = -1;
+                      boosting = false; boostId = -1; steerId = -1; upId = -1; dnId = -1;
                   }
               }
 
@@ -398,10 +404,17 @@ jobs:
                   pendDx = ndx; pendDy = ndy;
               }
 
-              private boolean inButton(float x, float y) {
-                  float ddx = x - btnX, ddy = y - btnY;
-                  float r = btnR * 1.25f; // чуть больше видимой кнопки — удобнее попадать
+              private boolean inCircle(float x, float y, float cx, float cy, float radius) {
+                  float ddx = x - cx, ddy = y - cy;
+                  float r = radius * 1.25f; // чуть больше видимой кнопки — удобнее попадать
                   return ddx * ddx + ddy * ddy <= r * r;
+              }
+
+              /** Поворот относительно текущего направления: по часовой или против. */
+              private void turn(boolean clockwise) {
+                  int ndx = clockwise ? -pendDy : pendDy;
+                  int ndy = clockwise ? pendDx : -pendDx;
+                  setDir(ndx, ndy);
               }
 
               private void tryStart() {
@@ -424,10 +437,17 @@ jobs:
                       case MotionEvent.ACTION_DOWN:
                       case MotionEvent.ACTION_POINTER_DOWN: {
                           float x = e.getX(idx), y = e.getY(idx);
+                          boolean wasPlaying = state == PLAY;
                           tryStart();
-                          if (inButton(x, y)) {
+                          if (inCircle(x, y, btnX, btnY, btnR)) {
                               boostId = id;
                               boosting = true;
+                          } else if (inCircle(x, y, upX, turnY, turnR)) {
+                              upId = id;
+                              if (wasPlaying) turn(true);   // вверх = по часовой
+                          } else if (inCircle(x, y, dnX, turnY, turnR)) {
+                              dnId = id;
+                              if (wasPlaying) turn(false);  // вниз = против часовой
                           } else if (steerId == -1) {
                               steerId = id;
                               downX = x; downY = y;
@@ -453,10 +473,12 @@ jobs:
                       case MotionEvent.ACTION_POINTER_UP:
                           if (id == boostId) { boostId = -1; boosting = false; }
                           if (id == steerId) steerId = -1;
+                          if (id == upId) upId = -1;
+                          if (id == dnId) dnId = -1;
                           invalidate();
                           break;
                       case MotionEvent.ACTION_CANCEL:
-                          boostId = -1; boosting = false; steerId = -1;
+                          boostId = -1; boosting = false; steerId = -1; upId = -1; dnId = -1;
                           invalidate();
                           break;
                   }
@@ -507,6 +529,8 @@ jobs:
                   c.drawText("Рекорд " + best, offX + COLS * cell, cell * 1.2f, paint);
 
                   drawBoostButton(c);
+                  drawTurnButton(c, upX, upId != -1, true);
+                  drawTurnButton(c, dnX, dnId != -1, false);
 
                   if (state != PLAY) drawOverlay(c);
               }
@@ -532,6 +556,27 @@ jobs:
                       path.close();
                       c.drawPath(path, paint);
                   }
+              }
+
+              private void drawTurnButton(Canvas c, float x, boolean pressed, boolean up) {
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setColor(pressed ? 0xFF8FD3FF : 0xFF223445);
+                  c.drawCircle(x, turnY, turnR, paint);
+                  paint.setStyle(Paint.Style.STROKE);
+                  paint.setStrokeWidth(cell * 0.12f);
+                  paint.setColor(pressed ? 0xFFFFFFFF : 0xFF5C7C99);
+                  c.drawCircle(x, turnY, turnR, paint);
+                  paint.setStyle(Paint.Style.FILL);
+
+                  paint.setColor(pressed ? 0xFF0E141B : 0xFF8FD3FF);
+                  float s = turnR * 0.42f;
+                  float d = up ? -1f : 1f;
+                  path.reset();
+                  path.moveTo(x - s, turnY - d * s * 0.6f);
+                  path.lineTo(x + s, turnY - d * s * 0.6f);
+                  path.lineTo(x, turnY + d * s * 0.8f);
+                  path.close();
+                  c.drawPath(path, paint);
               }
 
               private void drawOverlay(Canvas c) {
@@ -563,9 +608,11 @@ jobs:
                   c.drawText(line2, cx, cy + cell * 1.4f, paint);
                   if (state == READY) {
                       paint.setColor(0xFFFFE86B);
-                      c.drawText("Кнопка внизу справа — ускорение (держи)", cx, cy + cell * 2.6f, paint);
+                      c.drawText("Справа — ускорение (держи)", cx, cy + cell * 2.6f, paint);
+                      c.drawText("Слева: верхняя кнопка — по часовой,", cx, cy + cell * 3.6f, paint);
+                      c.drawText("нижняя — против часовой", cx, cy + cell * 4.6f, paint);
                       paint.setColor(0xFF8899AA);
-                      c.drawText("Коснись экрана, чтобы начать", cx, cy + cell * 3.8f, paint);
+                      c.drawText("Коснись экрана, чтобы начать", cx, cy + cell * 5.9f, paint);
                   }
               }
           }
