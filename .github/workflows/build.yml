@@ -58,6 +58,9 @@ jobs:
               id 'com.android.application'
           }
 
+          // Номер версии растёт сам: берётся номер запуска сборки на GitHub.
+          def runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+
           android {
               namespace 'com.example.reversesnake'
               compileSdk 34
@@ -66,13 +69,28 @@ jobs:
                   applicationId "com.example.reversesnake"
                   minSdk 21
                   targetSdk 34
-                  versionCode 1
-                  versionName "1.0"
+                  versionCode 100 + runNumber
+                  versionName "1.0." + runNumber
+              }
+
+              // Одна и та же подпись при каждой сборке — иначе Android не даёт обновить поверх.
+              signingConfigs {
+                  fixed {
+                      storeFile rootProject.file("signing.p12")
+                      storePassword "android"
+                      keyAlias "key"
+                      keyPassword "android"
+                      storeType "pkcs12"
+                  }
               }
 
               buildTypes {
+                  debug {
+                      signingConfig signingConfigs.fixed
+                  }
                   release {
                       minifyEnabled false
+                      signingConfig signingConfigs.fixed
                   }
               }
 
@@ -220,22 +238,26 @@ jobs:
           import android.view.MotionEvent;
           import android.view.View;
 
+          import java.util.ArrayDeque;
           import java.util.ArrayList;
           import java.util.Random;
 
           /**
            * Обратная змейка: змейка сама растёт со временем, а съеденное яблоко её УКОРАЧИВАЕТ.
-           * Цель уровня — сжаться до длины 2. Управление — свайпы, ускорение — кнопка (удерживать).
+           * Цель уровня — сжаться до длины 2. Управление — сенсорный джойстик (веди пальцем по полю)
+           * и две кнопки поворота; ускорение — кнопка (удерживать).
            */
           public class GameView extends View {
 
               private static final int COLS = 16;
-              private static final int READY = 0, PLAY = 1, OVER = 2, LEVEL_DONE = 3;
+              private static final int READY = 0, PLAY = 1, OVER = 2, LEVEL_DONE = 3, LIFE_LOST = 4;
               private static final int GOAL_LENGTH = 2;
               private static final float BOOST_FACTOR = 2.2f;
               private static final int BIG_LIFE = 90;     // сколько ходов живёт большое яблоко
               private static final int BONUS_LIFE = 70;   // сколько ходов живёт кристалл заморозки
               private static final int FREEZE_TICKS = 50; // сколько ходов змейка не растёт после кристалла
+              private static final int START_LIVES = 3;
+              private static final int APPLES_PER_LIFE = 20;
 
               private final Handler handler = new Handler(Looper.getMainLooper());
               private final Random rnd = new Random();
@@ -243,22 +265,27 @@ jobs:
               private final RectF rect = new RectF();
               private final Path path = new Path();
               private final ArrayList<int[]> snake = new ArrayList<>(); // [0] — голова
+              // яблоко: {x, y, тип (0 — обычное, 1 — большое 2x2, 2 — кристалл), ход появления}
               private final ArrayList<int[]> foods = new ArrayList<>();
+              private final ArrayDeque<int[]> dirQueue = new ArrayDeque<>(); // очередь поворотов (до 2)
               private final SharedPreferences prefs;
+              private final String versionName;
 
               private int rows, cell, offX, offY;
               private float btnX, btnY, btnR;
               private float turnX, upY, dnY, turnR;
-              private int freezeLeft = 0;
-              private int upId = -1, dnId = -1;
+              private float joyR;
               private int dx = 1, dy = 0;
-              private int pendDx = 1, pendDy = 0;
               private int state = READY;
               private int level = 1, score = 0, best = 0, ticks = 0;
-              private float downX, downY;
+              private int lives = START_LIVES;
+              private int freezeLeft = 0;
               private long lastEnd = 0;
-              private int steerId = -1, boostId = -1;
+              private int steerId = -1, boostId = -1, upId = -1, dnId = -1;
               private boolean boosting = false;
+              private float joyAx, joyAy, joyX, joyY; // джойстик: центр и положение пальца
+              private String toast = null;
+              private long toastUntil = 0;
 
               private final Runnable loop = new Runnable() {
                   @Override
@@ -275,6 +302,12 @@ jobs:
                   super(context);
                   prefs = context.getSharedPreferences("snake", Context.MODE_PRIVATE);
                   best = prefs.getInt("best", 0);
+                  String v = "";
+                  try {
+                      v = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
+                  } catch (Exception ignored) {
+                  }
+                  versionName = v == null ? "" : v;
               }
 
               private long tickDelay() {
@@ -286,7 +319,7 @@ jobs:
                   return Math.max(3, 9 - level);
               }
 
-              /** Сколько яблок одновременно на поле: 2 на первых уровнях, потом 3. */
+              /** Сколько обычных яблок одновременно на поле: 2 на первых уровнях, потом 3. */
               private int appleCount() {
                   return level >= 3 ? 3 : 2;
               }
@@ -305,6 +338,7 @@ jobs:
                   turnX = offX + turnR + cell * 0.3f;
                   upY = btnY - turnR - cell * 0.2f;   // верхняя кнопка
                   dnY = btnY + turnR + cell * 0.2f;   // нижняя — прямо под ней
+                  joyR = cell * 2.2f;
                   startLevel();
               }
 
@@ -322,10 +356,11 @@ jobs:
                   handler.removeCallbacks(loop);
                   snake.clear();
                   foods.clear();
+                  dirQueue.clear();
                   int len = Math.min(COLS - 3, 7 + level * 2);
                   int y = rows / 2;
                   for (int i = 0; i < len; i++) snake.add(new int[]{len - 1 - i, y});
-                  dx = 1; dy = 0; pendDx = 1; pendDy = 0;
+                  dx = 1; dy = 0;
                   ticks = 0;
                   freezeLeft = 0;
                   refillFoods();
@@ -333,7 +368,8 @@ jobs:
                   invalidate();
               }
 
-              // яблоко: {x, y, тип (0 — обычное, 1 — большое 2x2), ход появления}
+              // ---------- яблоки ----------
+
               private boolean isFree(int x, int y) {
                   for (int[] s : snake) if (s[0] == x && s[1] == y) return false;
                   return foodAt(x, y) < 0;
@@ -392,12 +428,17 @@ jobs:
                   return -1;
               }
 
+              // ---------- ход игры ----------
+
               private void step() {
-                  dx = pendDx; dy = pendDy;
+                  if (!dirQueue.isEmpty()) {
+                      int[] d = dirQueue.poll();
+                      dx = d[0]; dy = d[1];
+                  }
                   int[] head = snake.get(0);
                   int nx = head[0] + dx, ny = head[1] + dy;
 
-                  if (nx < 0 || ny < 0 || nx >= COLS || ny >= rows) { gameOver(); return; }
+                  if (nx < 0 || ny < 0 || nx >= COLS || ny >= rows) { crash(); return; }
 
                   ticks++;
                   for (int i = foods.size() - 1; i >= 0; i--) {
@@ -421,7 +462,7 @@ jobs:
                   int occupied = snake.size() - (grow ? 0 : 1);
                   for (int i = 0; i < occupied; i++) {
                       int[] s = snake.get(i);
-                      if (s[0] == nx && s[1] == ny) { gameOver(); return; }
+                      if (s[0] == nx && s[1] == ny) { crash(); return; }
                   }
 
                   snake.add(0, new int[]{nx, ny});
@@ -435,6 +476,10 @@ jobs:
                       score++;
                       performHapticFeedback(big ? HapticFeedbackConstants.LONG_PRESS
                               : HapticFeedbackConstants.KEYBOARD_TAP);
+                      if (score % APPLES_PER_LIFE == 0) {
+                          lives++;
+                          showToast("+1 жизнь!");
+                      }
                       if (snake.size() <= GOAL_LENGTH) { levelDone(); return; }
                       refillFoods();
                   } else if (bonus) {
@@ -444,6 +489,11 @@ jobs:
                   }
               }
 
+              private void showToast(String text) {
+                  toast = text;
+                  toastUntil = System.currentTimeMillis() + 1600;
+              }
+
               private void saveBest() {
                   if (score > best) {
                       best = score;
@@ -451,8 +501,10 @@ jobs:
                   }
               }
 
-              private void gameOver() {
-                  state = OVER;
+              /** Столкновение: минус жизнь; если жизни кончились — конец игры. */
+              private void crash() {
+                  lives--;
+                  state = lives > 0 ? LIFE_LOST : OVER;
                   lastEnd = System.currentTimeMillis();
                   saveBest();
                   performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
@@ -464,9 +516,28 @@ jobs:
                   saveBest();
               }
 
+              // ---------- управление ----------
+
+              private int[] lastDir() {
+                  int[] q = dirQueue.peekLast();
+                  return q != null ? q : new int[]{dx, dy};
+              }
+
+              /** Ставит поворот в очередь; разворот на 180° и повтор текущего направления игнорируются. */
               private void setDir(int ndx, int ndy) {
-                  if (ndx == -dx && ndy == -dy) return; // нельзя разворачиваться на 180°
-                  pendDx = ndx; pendDy = ndy;
+                  int[] r = lastDir();
+                  if (ndx == r[0] && ndy == r[1]) return;
+                  if (ndx == -r[0] && ndy == -r[1]) return;
+                  if (dirQueue.size() >= 2) return;
+                  dirQueue.add(new int[]{ndx, ndy});
+              }
+
+              /** Поворот относительно текущего направления: по часовой или против. */
+              private void turn(boolean clockwise) {
+                  int[] r = lastDir();
+                  int ndx = clockwise ? -r[1] : r[1];
+                  int ndy = clockwise ? r[0] : -r[0];
+                  setDir(ndx, ndy);
               }
 
               private boolean inCircle(float x, float y, float cx, float cy, float radius) {
@@ -475,21 +546,47 @@ jobs:
                   return ddx * ddx + ddy * ddy <= r * r;
               }
 
-              /** Поворот относительно текущего направления: по часовой или против. */
-              private void turn(boolean clockwise) {
-                  int ndx = clockwise ? -pendDy : pendDy;
-                  int ndy = clockwise ? pendDx : -pendDx;
-                  setDir(ndx, ndy);
-              }
-
               private void tryStart() {
                   if (state == PLAY || System.currentTimeMillis() - lastEnd < 500) return;
-                  if (state == OVER) { level = 1; score = 0; startLevel(); }
-                  else if (state == LEVEL_DONE) { level++; startLevel(); }
+                  if (state == OVER) {
+                      level = 1; score = 0; lives = START_LIVES;
+                      startLevel();
+                  } else if (state == LEVEL_DONE) {
+                      level++;
+                      startLevel();
+                  } else if (state == LIFE_LOST) {
+                      startLevel();
+                  }
                   state = PLAY;
                   handler.removeCallbacks(loop);
                   handler.postDelayed(loop, tickDelay());
                   invalidate();
+              }
+
+              /** Джойстик: направление зависит от отклонения пальца от центра, а не от каждого движения. */
+              private void updateJoystick(float x, float y) {
+                  joyX = x; joyY = y;
+                  float mx = x - joyAx, my = y - joyAy;
+                  float dist = (float) Math.sqrt(mx * mx + my * my);
+                  if (dist > joyR) { // центр «подтягивается» за пальцем
+                      float k = joyR / dist;
+                      joyAx = x - mx * k;
+                      joyAy = y - my * k;
+                      mx = x - joyAx; my = y - joyAy;
+                  }
+                  float dead = cell * 0.9f;
+                  float ax = Math.abs(mx), ay = Math.abs(my);
+                  if (Math.max(ax, ay) <= dead) return; // мёртвая зона — защита от случайных поворотов
+
+                  int[] r = lastDir();
+                  // гистерезис: чтобы сменить ось, палец должен явно уйти в сторону
+                  float bx = ax * (r[0] != 0 ? 1.4f : 1f);
+                  float by = ay * (r[1] != 0 ? 1.4f : 1f);
+                  if (bx >= by) {
+                      if (ax > dead) setDir(mx > 0 ? 1 : -1, 0);
+                  } else {
+                      if (ay > dead) setDir(0, my > 0 ? 1 : -1);
+                  }
               }
 
               @Override
@@ -515,7 +612,8 @@ jobs:
                               if (wasPlaying) turn(true);   // вниз = по часовой
                           } else if (steerId == -1) {
                               steerId = id;
-                              downX = x; downY = y;
+                              joyAx = joyX = x;
+                              joyAy = joyY = y;
                           }
                           invalidate();
                           break;
@@ -524,13 +622,8 @@ jobs:
                           if (state == PLAY && steerId != -1) {
                               int i = e.findPointerIndex(steerId);
                               if (i >= 0) {
-                                  float mx = e.getX(i) - downX, my = e.getY(i) - downY;
-                                  float thr = cell * 0.9f;
-                                  if (Math.abs(mx) > thr || Math.abs(my) > thr) {
-                                      if (Math.abs(mx) > Math.abs(my)) setDir(mx > 0 ? 1 : -1, 0);
-                                      else setDir(0, my > 0 ? 1 : -1);
-                                      downX = e.getX(i); downY = e.getY(i);
-                                  }
+                                  updateJoystick(e.getX(i), e.getY(i));
+                                  invalidate();
                               }
                           }
                           break;
@@ -550,6 +643,8 @@ jobs:
                   return true;
               }
 
+              // ---------- отрисовка ----------
+
               @Override
               protected void onDraw(Canvas c) {
                   c.drawColor(0xFF0E141B);
@@ -560,11 +655,10 @@ jobs:
                   rect.set(offX, offY, offX + COLS * cell, offY + rows * cell);
                   c.drawRoundRect(rect, cell * 0.3f, cell * 0.3f, paint);
 
-                  // яблоки
+                  // яблоки, большие яблоки, кристаллы
                   for (int[] f : foods) {
                       if (f[2] == 2) {
-                          // кристалл заморозки; в последние ходы мигает
-                          if (BONUS_LIFE - (ticks - f[3]) < 20 && ticks % 2 == 0) continue;
+                          if (BONUS_LIFE - (ticks - f[3]) < 20 && ticks % 2 == 0) continue; // мигает
                           float qx = offX + (f[0] + 0.5f) * cell, qy = offY + (f[1] + 0.5f) * cell;
                           float r = cell * 0.46f;
                           paint.setColor(0xFF6FE3FF);
@@ -580,8 +674,7 @@ jobs:
                           continue;
                       }
                       if (f[2] == 1) {
-                          // большое яблоко 2x2; в последние ходы мигает
-                          if (BIG_LIFE - (ticks - f[3]) < 25 && ticks % 2 == 0) continue;
+                          if (BIG_LIFE - (ticks - f[3]) < 25 && ticks % 2 == 0) continue; // мигает
                           float bx = offX + (f[0] + 1f) * cell, by = offY + (f[1] + 1f) * cell;
                           paint.setColor(0xFFFF8A2B);
                           c.drawCircle(bx, by, cell * 0.92f, paint);
@@ -613,6 +706,7 @@ jobs:
                   }
 
                   // HUD
+                  float right = offX + COLS * cell;
                   paint.setColor(Color.WHITE);
                   paint.setTextAlign(Paint.Align.LEFT);
                   paint.setTextSize(cell * 0.7f);
@@ -621,17 +715,68 @@ jobs:
                   c.drawText("Длина: " + n + " → цель " + GOAL_LENGTH, offX, cell * 2.1f, paint);
                   paint.setColor(0xFF8899AA);
                   paint.setTextAlign(Paint.Align.RIGHT);
-                  c.drawText("Рекорд " + best, offX + COLS * cell, cell * 1.2f, paint);
+                  c.drawText("Рекорд " + best, right, cell * 1.2f, paint);
+                  drawLives(c, right, cell * 1.85f);
+
                   if (freezeLeft > 0) {
                       paint.setColor(0xFF6FE3FF);
-                      c.drawText("Заморозка: " + freezeLeft, offX + COLS * cell, cell * 2.1f, paint);
+                      paint.setTextAlign(Paint.Align.CENTER);
+                      c.drawText("Заморозка: " + freezeLeft, getWidth() / 2f, offY + cell * 0.9f, paint);
+                  }
+
+                  // джойстик
+                  if (state == PLAY && steerId != -1) {
+                      paint.setStyle(Paint.Style.FILL);
+                      paint.setColor(0x22FFFFFF);
+                      c.drawCircle(joyAx, joyAy, joyR, paint);
+                      paint.setStyle(Paint.Style.STROKE);
+                      paint.setStrokeWidth(cell * 0.08f);
+                      paint.setColor(0x66FFFFFF);
+                      c.drawCircle(joyAx, joyAy, joyR, paint);
+                      paint.setStyle(Paint.Style.FILL);
+                      paint.setColor(0x99B6FF6B);
+                      c.drawCircle(joyX, joyY, cell * 0.75f, paint);
                   }
 
                   drawBoostButton(c);
                   drawTurnButton(c, upY, upId != -1, true);
                   drawTurnButton(c, dnY, dnId != -1, false);
 
+                  if (toast != null && System.currentTimeMillis() < toastUntil) {
+                      paint.setStyle(Paint.Style.FILL);
+                      paint.setTextAlign(Paint.Align.CENTER);
+                      paint.setColor(0xFFFF6B8B);
+                      paint.setTextSize(cell * 1.1f);
+                      c.drawText(toast, getWidth() / 2f, offY + rows * cell * 0.35f, paint);
+                  }
+
                   if (state != PLAY) drawOverlay(c);
+              }
+
+              private void drawLives(Canvas c, float right, float cy) {
+                  float s = cell * 0.36f;
+                  int shown = Math.min(lives, 5);
+                  for (int k = 0; k < shown; k++) {
+                      drawHeart(c, right - cell * 0.5f - k * cell * 1.0f, cy, s);
+                  }
+                  if (lives > 5) {
+                      paint.setStyle(Paint.Style.FILL);
+                      paint.setColor(0xFFFF4D5A);
+                      paint.setTextAlign(Paint.Align.RIGHT);
+                      paint.setTextSize(cell * 0.7f);
+                      c.drawText("×" + lives, right - cell * 5.3f, cy + cell * 0.25f, paint);
+                  }
+              }
+
+              private void drawHeart(Canvas c, float cx, float cy, float s) {
+                  path.reset();
+                  path.moveTo(cx, cy + s * 0.9f);
+                  path.cubicTo(cx - s * 1.6f, cy - s * 0.2f, cx - s * 0.7f, cy - s * 1.3f, cx, cy - s * 0.4f);
+                  path.cubicTo(cx + s * 0.7f, cy - s * 1.3f, cx + s * 1.6f, cy - s * 0.2f, cx, cy + s * 0.9f);
+                  path.close();
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setColor(0xFFFF4D5A);
+                  c.drawPath(path, paint);
               }
 
               private void drawBoostButton(Canvas c) {
@@ -679,9 +824,48 @@ jobs:
                   c.drawPath(path, paint);
               }
 
+              private void drawLine(Canvas c, String text, int color, float y) {
+                  paint.setColor(color);
+                  c.drawText(text, getWidth() / 2f, y, paint);
+              }
+
               private void drawOverlay(Canvas c) {
+                  paint.setStyle(Paint.Style.FILL);
                   paint.setColor(0xB0000000);
                   c.drawRect(0, 0, getWidth(), getHeight(), paint);
+                  paint.setTextAlign(Paint.Align.CENTER);
+                  float cy = getHeight() / 2f;
+
+                  if (state == READY) {
+                      float y = cy - cell * 6.2f;
+                      paint.setTextSize(cell * 1.2f);
+                      drawLine(c, "Обратная змейка", 0xFFB6FF6B, y);
+                      paint.setTextSize(cell * 0.65f);
+                      y += cell * 1.6f;
+                      String[] t = {
+                              "Ешь яблоки — змейка становится короче.",
+                              "Но она сама растёт! Цель — длина 2.",
+                              "Веди пальцем по полю — как джойстик.",
+                              "Слева: верхняя кнопка — против часовой,",
+                              "нижняя — по часовой.",
+                              "Справа — ускорение (держи).",
+                              "Большое яблоко 2×2: сразу −5.",
+                              "Голубой кристалл: стоп-рост на время.",
+                              "3 жизни, +1 жизнь за каждые 20 яблок.",
+                      };
+                      int[] col = {0xFFFFFFFF, 0xFFFFFFFF, 0xFFB6FF6B, 0xFF8FD3FF, 0xFF8FD3FF,
+                              0xFFFFE86B, 0xFFFF9A3D, 0xFF6FE3FF, 0xFFFF6B8B};
+                      for (int i = 0; i < t.length; i++) {
+                          drawLine(c, t[i], col[i], y);
+                          y += cell * 1.05f;
+                      }
+                      y += cell * 0.6f;
+                      drawLine(c, "Коснись экрана, чтобы начать", 0xFFFFFFFF, y);
+                      y += cell * 1.2f;
+                      paint.setTextSize(cell * 0.55f);
+                      drawLine(c, "Версия " + versionName, 0xFF8899AA, y);
+                      return;
+                  }
 
                   String title, line1, line2;
                   if (state == OVER) {
@@ -693,34 +877,69 @@ jobs:
                       line1 = "Змейка сжалась до минимума";
                       line2 = "Коснись — следующий уровень";
                   } else {
-                      title = "Обратная змейка";
-                      line1 = "Ешь яблоки — змейка становится короче.";
-                      line2 = "Она сама растёт! Свайпы — поворот.";
+                      title = "Потеряна жизнь!";
+                      line1 = "Осталось жизней: " + lives;
+                      line2 = "Коснись экрана — продолжить";
                   }
-                  paint.setTextAlign(Paint.Align.CENTER);
-                  float cx = getWidth() / 2f, cy = getHeight() / 2f;
-                  paint.setColor(0xFFB6FF6B);
                   paint.setTextSize(cell * 1.2f);
-                  c.drawText(title, cx, cy - cell, paint);
-                  paint.setColor(Color.WHITE);
+                  drawLine(c, title, state == LIFE_LOST ? 0xFFFF6B8B : 0xFFB6FF6B, cy - cell);
                   paint.setTextSize(cell * 0.7f);
-                  c.drawText(line1, cx, cy + cell * 0.4f, paint);
-                  c.drawText(line2, cx, cy + cell * 1.4f, paint);
-                  if (state == READY) {
-                      paint.setColor(0xFFFFE86B);
-                      c.drawText("Справа — ускорение (держи)", cx, cy + cell * 2.6f, paint);
-                      c.drawText("Слева: верхняя кнопка — против часовой,", cx, cy + cell * 3.6f, paint);
-                      c.drawText("нижняя — по часовой", cx, cy + cell * 4.6f, paint);
-                      paint.setColor(0xFFFF9A3D);
-                      c.drawText("Большое яблоко (2×2): сразу −5", cx, cy + cell * 5.8f, paint);
-                      paint.setColor(0xFF6FE3FF);
-                      c.drawText("Голубой кристалл: стоп-рост на время", cx, cy + cell * 6.8f, paint);
-                      paint.setColor(0xFF8899AA);
-                      c.drawText("Коснись экрана, чтобы начать", cx, cy + cell * 8.1f, paint);
-                  }
+                  drawLine(c, line1, 0xFFFFFFFF, cy + cell * 0.4f);
+                  drawLine(c, line2, 0xFFFFFFFF, cy + cell * 1.4f);
               }
           }
           EOF_FILE
+          mkdir -p $(dirname signing.b64)
+          cat > signing.b64 <<'EOF_FILE'
+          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
+          AgInEA==
+          EOF_FILE
+          base64 -d signing.b64 > signing.p12
 
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
