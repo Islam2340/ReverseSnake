@@ -226,6 +226,207 @@ jobs:
               }
           }
           EOF_FILE
+          mkdir -p $(dirname app/src/main/java/com/example/reversesnake/SoundEngine.java)
+          cat > app/src/main/java/com/example/reversesnake/SoundEngine.java <<'EOF_FILE'
+          package com.example.reversesnake;
+
+          import android.media.AudioAttributes;
+          import android.media.AudioFormat;
+          import android.media.AudioManager;
+          import android.media.AudioTrack;
+
+          import java.util.Random;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+
+          /**
+           * Процедурный генератор звуков под три темы:
+           * 0 — Неон (синт), 1 — Пастель (мягкая маримба), 2 — Ретро (8-бит).
+           */
+          public class SoundEngine {
+
+              public static final int APPLE = 0;
+              public static final int BIG_APPLE = 1;
+              public static final int CRYSTAL = 2;
+              public static final int BOMB_EAT = 3;
+              public static final int EXPLODE = 4;
+              public static final int CRASH = 5;
+              public static final int WIN = 6;
+
+              private static final int SR = 22050;
+              private static final int WAVE_SINE = 0, WAVE_SQUARE = 1, WAVE_TRI = 2, WAVE_NOISE = 3;
+
+              private final ExecutorService pool = Executors.newFixedThreadPool(3);
+              private final Random rnd = new Random();
+              private boolean enabled = true;
+
+              public void setEnabled(boolean on) {
+                  enabled = on;
+              }
+
+              public boolean isEnabled() {
+                  return enabled;
+              }
+
+              public void play(final int themeIdx, final int event) {
+                  if (!enabled) return;
+                  pool.execute(new Runnable() {
+                      @Override
+                      public void run() {
+                          try {
+                              short[] pcm = synthesize(themeIdx, event);
+                              if (pcm == null || pcm.length == 0) return;
+                              AudioAttributes attrs = new AudioAttributes.Builder()
+                                      .setUsage(AudioAttributes.USAGE_GAME)
+                                      .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                      .build();
+                              AudioFormat fmt = new AudioFormat.Builder()
+                                      .setSampleRate(SR)
+                                      .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                      .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                      .build();
+                              int minBuf = AudioTrack.getMinBufferSize(SR, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                              int bufBytes = Math.max(minBuf, pcm.length * 2);
+                              AudioTrack track = new AudioTrack(attrs, fmt, bufBytes, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
+                              track.play();
+                              track.write(pcm, 0, pcm.length);
+                              track.stop();
+                              track.release();
+                          } catch (Throwable ignored) {
+                          }
+                      }
+                  });
+              }
+
+              private short[] synthesize(int theme, int ev) {
+                  if (theme == 0) return synthNeon(ev);
+                  if (theme == 1) return synthPastel(ev);
+                  return synthRetro(ev);
+              }
+
+              // 0 — Неон: электронный синт
+              private short[] synthNeon(int ev) {
+                  switch (ev) {
+                      case APPLE:
+                          return seq(tone(520, 780, 70, WAVE_TRI, 0.32f), tone(880, 1040, 65, WAVE_SINE, 0.28f));
+                      case BIG_APPLE:
+                          return seq(tone(440, 660, 70, WAVE_TRI, 0.34f), tone(660, 990, 75, WAVE_TRI, 0.34f), tone(990, 1320, 110, WAVE_SINE, 0.32f));
+                      case CRYSTAL:
+                          return seq(tone(1046, 1568, 90, WAVE_SINE, 0.28f), tone(1568, 2093, 130, WAVE_SINE, 0.25f));
+                      case BOMB_EAT:
+                          return tone(340, 180, 110, WAVE_TRI, 0.35f);
+                      case EXPLODE:
+                          return mix(tone(150, 40, 260, WAVE_TRI, 0.45f), tone(0, 0, 240, WAVE_NOISE, 0.28f));
+                      case CRASH:
+                          return tone(420, 95, 280, WAVE_TRI, 0.4f);
+                      case WIN:
+                          return seq(tone(523, 523, 85, WAVE_TRI, 0.32f), tone(659, 659, 85, WAVE_TRI, 0.32f),
+                                  tone(784, 784, 95, WAVE_TRI, 0.32f), tone(1046, 1175, 190, WAVE_SINE, 0.35f));
+                      default:
+                          return null;
+                  }
+              }
+
+              // 1 — Пастель: мягкие деревянные/маримба ноты
+              private short[] synthPastel(int ev) {
+                  switch (ev) {
+                      case APPLE:
+                          return tone(587, 659, 85, WAVE_SINE, 0.3f);
+                      case BIG_APPLE:
+                          return seq(tone(523, 523, 80, WAVE_SINE, 0.3f), tone(784, 784, 130, WAVE_SINE, 0.32f));
+                      case CRYSTAL:
+                          return seq(tone(880, 880, 75, WAVE_SINE, 0.24f), tone(1318, 1318, 140, WAVE_SINE, 0.22f));
+                      case BOMB_EAT:
+                          return tone(294, 220, 95, WAVE_SINE, 0.3f);
+                      case EXPLODE:
+                          return mix(tone(130, 55, 190, WAVE_SINE, 0.38f), tone(0, 0, 150, WAVE_NOISE, 0.16f));
+                      case CRASH:
+                          return seq(tone(260, 200, 110, WAVE_SINE, 0.34f), tone(180, 130, 150, WAVE_SINE, 0.32f));
+                      case WIN:
+                          return seq(tone(523, 523, 95, WAVE_SINE, 0.28f), tone(659, 659, 95, WAVE_SINE, 0.28f),
+                                  tone(784, 784, 180, WAVE_SINE, 0.3f));
+                      default:
+                          return null;
+                  }
+              }
+
+              // 2 — Ретро: 8-битный чиптюн (square wave + шум)
+              private short[] synthRetro(int ev) {
+                  switch (ev) {
+                      case APPLE:
+                          return seq(tone(660, 660, 45, WAVE_SQUARE, 0.22f), tone(990, 990, 55, WAVE_SQUARE, 0.22f));
+                      case BIG_APPLE:
+                          return seq(tone(523, 523, 50, WAVE_SQUARE, 0.22f), tone(659, 659, 50, WAVE_SQUARE, 0.22f),
+                                  tone(1046, 1046, 95, WAVE_SQUARE, 0.24f));
+                      case CRYSTAL:
+                          return seq(tone(784, 1046, 60, WAVE_SQUARE, 0.2f), tone(1046, 1568, 90, WAVE_SQUARE, 0.2f));
+                      case BOMB_EAT:
+                          return seq(tone(260, 260, 45, WAVE_SQUARE, 0.22f), tone(180, 180, 65, WAVE_SQUARE, 0.22f));
+                      case EXPLODE:
+                          return tone(0, 0, 260, WAVE_NOISE, 0.32f);
+                      case CRASH:
+                          return seq(tone(330, 330, 80, WAVE_SQUARE, 0.24f), tone(247, 247, 85, WAVE_SQUARE, 0.24f),
+                                  tone(165, 110, 160, WAVE_SQUARE, 0.24f));
+                      case WIN:
+                          return seq(tone(523, 523, 70, WAVE_SQUARE, 0.22f), tone(659, 659, 70, WAVE_SQUARE, 0.22f),
+                                  tone(784, 784, 70, WAVE_SQUARE, 0.22f), tone(1046, 1046, 170, WAVE_SQUARE, 0.24f));
+                      default:
+                          return null;
+                  }
+              }
+
+              private short[] tone(float f0, float f1, int ms, int wave, float vol) {
+                  int n = Math.max(1, (int) (SR * ms / 1000f));
+                  short[] out = new short[n];
+                  double phase = 0;
+                  for (int i = 0; i < n; i++) {
+                      float t = (float) i / n;
+                      float freq = f0 + (f1 - f0) * t;
+                      double sample;
+                      if (wave == WAVE_NOISE) {
+                          sample = rnd.nextDouble() * 2.0 - 1.0;
+                      } else {
+                          phase += 2.0 * Math.PI * freq / SR;
+                          if (wave == WAVE_SINE) {
+                              sample = Math.sin(phase);
+                          } else if (wave == WAVE_SQUARE) {
+                              sample = Math.sin(phase) >= 0 ? 1.0 : -1.0;
+                          } else {
+                              double p = (phase / (2.0 * Math.PI)) % 1.0;
+                              sample = 4.0 * Math.abs(p - 0.5) - 1.0;
+                          }
+                      }
+                      // плавная атака и затухание, чтобы не было щелчков
+                      float env = t < 0.06f ? (t / 0.06f) : (float) Math.pow(1f - t, 1.4);
+                      out[i] = (short) Math.max(-32767, Math.min(32767, sample * env * vol * 32767));
+                  }
+                  return out;
+              }
+
+              private short[] seq(short[]... parts) {
+                  int total = 0;
+                  for (short[] p : parts) total += p.length;
+                  short[] out = new short[total];
+                  int pos = 0;
+                  for (short[] p : parts) {
+                      System.arraycopy(p, 0, out, pos, p.length);
+                      pos += p.length;
+                  }
+                  return out;
+              }
+
+              private short[] mix(short[] a, short[] b) {
+                  int n = Math.max(a.length, b.length);
+                  short[] out = new short[n];
+                  for (int i = 0; i < n; i++) {
+                      int va = i < a.length ? a[i] : 0;
+                      int vb = i < b.length ? b[i] : 0;
+                      out[i] = (short) Math.max(-32767, Math.min(32767, va + vb));
+                  }
+                  return out;
+              }
+          }
+          EOF_FILE
           mkdir -p $(dirname app/src/main/java/com/example/reversesnake/GameView.java)
           cat > app/src/main/java/com/example/reversesnake/GameView.java <<'EOF_FILE'
           package com.example.reversesnake;
@@ -359,6 +560,7 @@ jobs:
               private final ArrayList<int[]> foods = new ArrayList<>();
               private final ArrayDeque<int[]> dirQueue = new ArrayDeque<>();
               private final SharedPreferences prefs;
+              private final SoundEngine sound = new SoundEngine();
               private final String versionName;
 
               private boolean land = false;
@@ -372,6 +574,7 @@ jobs:
               private float joyR;
               private final RectF[] styleR = {new RectF(), new RectF(), new RectF()};
               private final RectF[] wallsR = {new RectF(), new RectF()};
+              private final RectF soundR = new RectF();
               private final RectF[] orientR = {new RectF(), new RectF()};
               private final RectF playR = new RectF();
               private final RectF[] ctrlR = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};
@@ -379,6 +582,7 @@ jobs:
               private int ctrl = CTRL_PAD;                 // выбранный способ управления
               private float tlX, tlY, tlR, trX, trY, trR;  // кнопки «поворот влево / вправо»
               private int leftId = -1, rightId = -1, dpadSector = -1;
+              private long lastSwipeMs = 0;
               private float menuCx, menuColX, menuStyleY, menuOrientY, menuTitleY, menuHelpY;
               private int dx = 1, dy = 0;
               private int state = READY;
@@ -417,6 +621,7 @@ jobs:
                   th = themes[themeIdx];
                   ctrl = Math.max(0, Math.min(CTRL_SMART_TAP, prefs.getInt("ctrl", CTRL_PAD)));
                   walls = prefs.getBoolean("walls", true);
+                  sound.setEnabled(prefs.getBoolean("sound", true));
                   String v = "";
                   try {
                       v = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
@@ -554,9 +759,12 @@ jobs:
                       ctrlR[i].set(colX + i * (sw + gap), cy1, colX + i * (sw + gap) + sw, cy1 + bh);
                       ctrlR[3 + i].set(colX + i * (sw + gap), cy2, colX + i * (sw + gap) + sw, cy2 + bh);
                   }
+                  // Границы (2 чипа) + Звук (1 чип) в одну строку
+                  wallsR[0].set(colX, wy, colX + sw, wy + bh);
+                  wallsR[1].set(colX + sw + gap, wy, colX + 2 * sw + gap, wy + bh);
+                  soundR.set(colX + 2 * (sw + gap), wy, colX + 3 * sw + 2 * gap, wy + bh);
                   float cw2 = (colW - gap) / 2f;
                   for (int i = 0; i < 2; i++) {
-                      wallsR[i].set(colX + i * (cw2 + gap), wy, colX + i * (cw2 + gap) + cw2, wy + bh);
                       orientR[i].set(colX + i * (cw2 + gap), oy, colX + i * (cw2 + gap) + cw2, oy + bh);
                   }
                   playR.set(colX + (colW - pw) / 2f, py, colX + (colW + pw) / 2f, py + ph);
@@ -572,17 +780,25 @@ jobs:
                   }
               }
 
-              // ---------- выбор стиля, границ и ориентации ----------
+              // ---------- выбор стиля, границ, звука и ориентации ----------
 
               private void setTheme(int i) {
                   themeIdx = i;
                   th = themes[i];
                   prefs.edit().putInt("theme", i).apply();
+                  sound.play(themeIdx, SoundEngine.APPLE);
               }
 
               private void setWalls(boolean w) {
                   walls = w;
                   prefs.edit().putBoolean("walls", w).apply();
+              }
+
+              private void toggleSound() {
+                  boolean on = !sound.isEnabled();
+                  sound.setEnabled(on);
+                  prefs.edit().putBoolean("sound", on).apply();
+                  if (on) sound.play(themeIdx, SoundEngine.APPLE);
               }
 
               private void setLandscape(boolean wantLand) {
@@ -614,6 +830,7 @@ jobs:
                   for (int i = 0; i < 2; i++) {
                       if (wallsR[i].contains(x, y)) { setWalls(i == 0); return true; }
                   }
+                  if (soundR.contains(x, y)) { toggleSound(); return true; }
                   if (state == READY) {
                       for (int i = 0; i < 2; i++) {
                           if (orientR[i].contains(x, y)) { setLandscape(i == 1); return true; }
@@ -735,6 +952,7 @@ jobs:
                           boomX = f[0]; boomY = f[1];
                           boomUntil = System.currentTimeMillis() + 600;
                           foods.remove(i);
+                          sound.play(themeIdx, SoundEngine.EXPLODE);
                       } else if ((f[2] == 1 && age(f) > BIG_LIFE) || (f[2] == 2 && age(f) > BONUS_LIFE)) {
                           foods.remove(i);
                       }
@@ -787,16 +1005,19 @@ jobs:
                           showToast("+1 жизнь!");
                       }
                       if (snake.size() <= GOAL_LENGTH) { levelDone(); return; }
+                      sound.play(themeIdx, big ? SoundEngine.BIG_APPLE : SoundEngine.APPLE);
                       refillFoods();
                   } else if (bonus) {
                       foods.remove(fi);
                       freezeLeft = FREEZE_TICKS;
+                      sound.play(themeIdx, SoundEngine.CRYSTAL);
                       performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                   } else if (bomb) {
                       bombFuse = Math.max(0.3f, BOMB_FUSE - age(foods.get(fi)));
                       foods.remove(fi);
                       bombIdx = 0;
                       showToast("Бомба проглочена!");
+                      sound.play(themeIdx, SoundEngine.BOMB_EAT);
                       performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                   }
               }
@@ -818,6 +1039,7 @@ jobs:
                   int[] seg = snake.get(idx);
                   boomX = seg[0]; boomY = seg[1];
                   boomUntil = System.currentTimeMillis() + 600;
+                  sound.play(themeIdx, SoundEngine.EXPLODE);
                   if (bombIdx <= 1) {
                       bombIdx = -1;
                       showToast("БУМ! Голову разорвало");
@@ -845,12 +1067,14 @@ jobs:
                   lives--;
                   state = lives > 0 ? LIFE_LOST : OVER;
                   lastEnd = System.currentTimeMillis();
+                  sound.play(themeIdx, SoundEngine.CRASH);
                   performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
               }
 
               private void levelDone() {
                   state = LEVEL_DONE;
                   lastEnd = System.currentTimeMillis();
+                  sound.play(themeIdx, SoundEngine.WIN);
                   saveBest(level);
               }
 
@@ -954,13 +1178,28 @@ jobs:
                   else setDir(-1, 0);
               }
 
-              /** Непрерывные свайпы: можно чертить траекторию без отрыва пальца. */
+              /** Свайпы: порог 1.4 клетки + защита 130 мс от двойного поворота. */
               private void updateSwipe(float x, float y) {
+                  long now = System.currentTimeMillis();
+                  if (now - lastSwipeMs < 130) {
+                      joyAx = x;
+                      joyAy = y;
+                      return;
+                  }
                   float mx = x - joyAx, my = y - joyAy;
-                  if (Math.max(Math.abs(mx), Math.abs(my)) < cell * 0.9f) return;
+                  if (Math.max(Math.abs(mx), Math.abs(my)) < cell * 1.4f) return;
                   waiting = false;
-                  if (Math.abs(mx) > Math.abs(my)) setDir(mx > 0 ? 1 : -1, 0);
-                  else setDir(0, my > 0 ? 1 : -1);
+                  int ndx = 0, ndy = 0;
+                  if (Math.abs(mx) > Math.abs(my)) ndx = mx > 0 ? 1 : -1;
+                  else ndy = my > 0 ? 1 : -1;
+                  int[] r = lastDir();
+                  if ((ndx != 0 && r[0] != 0) || (ndy != 0 && r[1] != 0)) {
+                      joyAx = x;
+                      joyAy = y;
+                      return;
+                  }
+                  setDir(ndx, ndy);
+                  lastSwipeMs = now;
                   joyAx = x;
                   joyAy = y;
               }
@@ -1012,6 +1251,7 @@ jobs:
                               steerId = id;
                               joyAx = joyX = x;
                               joyAy = joyY = y;
+                              lastSwipeMs = 0;
                           }
                           invalidate();
                           break;
@@ -1519,9 +1759,10 @@ jobs:
 
                   paint.setTextAlign(Paint.Align.LEFT);
                   paint.setTextSize(cell * 0.55f);
-                  drawLineAt(c, "Границы", th.muted, menuColX, menuWallsY - cell * 0.25f);
+                  drawLineAt(c, "Границы и звук", th.muted, menuColX, menuWallsY - cell * 0.25f);
                   drawChip(c, wallsR[0], "Стены", walls, ts);
                   drawChip(c, wallsR[1], "Насквозь", !walls, ts);
+                  drawChip(c, soundR, sound.isEnabled() ? "Звук: ВКЛ" : "Звук: ВЫКЛ", sound.isEnabled(), ts);
 
                   if (ready) {
                       paint.setTextAlign(Paint.Align.LEFT);
