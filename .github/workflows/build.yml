@@ -377,6 +377,7 @@ jobs:
               private long lastEnd = 0;
               private int steerId = -1, boostId = -1, padId = -1;
               private boolean boosting = false;
+              private boolean waiting = false; // змейка стоит, пока игрок не коснётся экрана
               private int bombIdx = -1;
               private float bombFuse = 0;
               private int boomX, boomY;
@@ -389,7 +390,7 @@ jobs:
                   @Override
                   public void run() {
                       if (state == PLAY) {
-                          step();
+                          if (!waiting) step();
                           invalidate();
                           if (state == PLAY) handler.postDelayed(this, tickDelay());
                       }
@@ -549,7 +550,7 @@ jobs:
                           if (orientR[i].contains(x, y)) { setLandscape(i == 1); return true; }
                       }
                   }
-                  if (playR.contains(x, y)) { begin(); return true; }
+                  if (playR.contains(x, y)) { begin(state == READY); return true; }
                   return false;
               }
 
@@ -568,12 +569,14 @@ jobs:
                   clock = 0;
                   freezeLeft = 0;
                   bombIdx = -1;
+                  waiting = false;
                   refillFoods();
                   state = READY;
                   invalidate();
               }
 
-              private void begin() {
+              private void begin(boolean wait) {
+                  if (wait) waiting = true; // новая попытка: змейка ждёт первого касания
                   state = PLAY;
                   handler.removeCallbacks(loop);
                   handler.postDelayed(loop, tickDelay());
@@ -800,6 +803,7 @@ jobs:
 
               private void tryStart() {
                   if (state == PLAY || state == READY || System.currentTimeMillis() - lastEnd < 500) return;
+                  boolean resume = state == PAUSED;
                   if (state == OVER) {
                       level = 1; score = 0; lives = START_LIVES;
                       startLevel();
@@ -809,13 +813,14 @@ jobs:
                   } else if (state == LIFE_LOST) {
                       startLevel();
                   }
-                  begin();
+                  begin(!resume);
               }
 
               /** Общая логика джойстика: мёртвая зона и гистерезис против случайных поворотов. */
               private void steer(float mx, float my, float dead) {
                   float ax = Math.abs(mx), ay = Math.abs(my);
                   if (Math.max(ax, ay) <= dead) return;
+                  waiting = false; // сдвинул джойстик — змейка поехала
                   int[] r = lastDir();
                   float bx = ax * (r[0] != 0 ? 1.4f : 1f);
                   float by = ay * (r[1] != 0 ? 1.4f : 1f);
@@ -864,7 +869,9 @@ jobs:
                           }
                           boolean wasPlaying = state == PLAY;
                           tryStart();
-                          if (wasPlaying && inCircle(x, y, pauseX, pauseY, pauseR)) {
+                          boolean pauseHit = wasPlaying && inCircle(x, y, pauseX, pauseY, pauseR);
+                          if (wasPlaying && waiting && !pauseHit) waiting = false; // первое касание запускает движение
+                          if (pauseHit) {
                               pauseGame();
                           } else if (inCircle(x, y, btnX, btnY, btnR)) {
                               boostId = id;
@@ -1007,6 +1014,24 @@ jobs:
                       paint.setColor(th.toast);
                       paint.setTextSize(cell * 1.1f);
                       c.drawText(toast, offX + cols * cell / 2f, offY + rows * cell * 0.35f, paint);
+                  }
+
+                  if (state == PLAY && waiting) {
+                      float pw = cols * cell * 0.8f, ph = cell * 1.5f;
+                      float pcx = offX + cols * cell / 2f, pcy = offY + rows * cell * 0.27f;
+                      rect.set(pcx - pw / 2f, pcy - ph / 2f, pcx + pw / 2f, pcy + ph / 2f);
+                      paint.setStyle(Paint.Style.FILL);
+                      paint.setColor(th.btnBg);
+                      c.drawRoundRect(rect, ph * 0.3f, ph * 0.3f, paint);
+                      paint.setStyle(Paint.Style.STROKE);
+                      paint.setStrokeWidth(cell * 0.08f);
+                      paint.setColor(th.btnStroke);
+                      c.drawRoundRect(rect, ph * 0.3f, ph * 0.3f, paint);
+                      paint.setStyle(Paint.Style.FILL);
+                      paint.setColor(th.text);
+                      paint.setTextAlign(Paint.Align.CENTER);
+                      paint.setTextSize(cell * 0.7f);
+                      c.drawText("Коснись — и змейка поедет", pcx, pcy + cell * 0.25f, paint);
                   }
 
                   if (state != PLAY) drawOverlay(c);
