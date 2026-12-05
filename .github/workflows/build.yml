@@ -236,6 +236,7 @@ jobs:
           import android.content.pm.ActivityInfo;
           import android.graphics.Canvas;
           import android.graphics.Color;
+          import android.graphics.DashPathEffect;
           import android.graphics.Paint;
           import android.graphics.Path;
           import android.graphics.RectF;
@@ -265,8 +266,8 @@ jobs:
               private static final float BOMB_FUSE = 20f;
               private static final int START_LIVES = 3;
               private static final int APPLES_PER_LIFE = 20;
-              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_TAP = 3, CTRL_SWIPE = 4;
-              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "Тап", "Свайпы"};
+              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_TAP = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5;
+              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "Тап", "Свайпы", "Умный тап"};
 
               // ---------- стили оформления ----------
 
@@ -361,21 +362,23 @@ jobs:
               private final String versionName;
 
               private boolean land = false;
+              private boolean walls = true;
+              private DashPathEffect dashEffect;
               private int cols = 16, rows, cell, offX, offY;
               private float btnX, btnY, btnR;
               private float pauseX, pauseY, pauseR;
               private float padAx, padAy; // точка, где палец коснулся джойстика — отсюда считается отклонение
-              private float padX, padY, padR, padKx, padKy; // фиксированный джойстик (горизонтальный режим)
+              private float padX, padY, padR, padKx, padKy; // фиксированный джойстик
               private float joyR;
               private final RectF[] styleR = {new RectF(), new RectF(), new RectF()};
+              private final RectF[] wallsR = {new RectF(), new RectF()};
               private final RectF[] orientR = {new RectF(), new RectF()};
               private final RectF playR = new RectF();
-              private final RectF[] ctrlR = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};
-              private float menuCtrlY;
+              private final RectF[] ctrlR = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};
+              private float menuCtrlY, menuWallsY;
               private int ctrl = CTRL_PAD;                 // выбранный способ управления
               private float tlX, tlY, tlR, trX, trY, trR;  // кнопки «поворот влево / вправо»
               private int leftId = -1, rightId = -1, dpadSector = -1;
-              private boolean swipeUsed = false;
               private float menuCx, menuColX, menuStyleY, menuOrientY, menuTitleY, menuHelpY;
               private int dx = 1, dy = 0;
               private int state = READY;
@@ -412,7 +415,8 @@ jobs:
                   best = prefs.getInt("bestStages", 0);
                   themeIdx = Math.max(0, Math.min(themes.length - 1, prefs.getInt("theme", 0)));
                   th = themes[themeIdx];
-                  ctrl = Math.max(0, Math.min(CTRL_SWIPE, prefs.getInt("ctrl", CTRL_PAD)));
+                  ctrl = Math.max(0, Math.min(CTRL_SMART_TAP, prefs.getInt("ctrl", CTRL_PAD)));
+                  walls = prefs.getBoolean("walls", true);
                   String v = "";
                   try {
                       v = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
@@ -469,6 +473,7 @@ jobs:
                       offX = (w - cols * cell) / 2;
                   }
                   joyR = cell * 2.4f;
+                  dashEffect = new DashPathEffect(new float[]{cell * 0.45f, cell * 0.35f}, 0);
                   layoutControls(w, h);
                   layoutMenu(w, h);
                   steerId = boostId = padId = leftId = rightId = -1;
@@ -514,32 +519,44 @@ jobs:
               }
 
               private void layoutMenu(int w, int h) {
-                  float colX, colW, sy, cy1, oy, py, pw, ph, bh;
+                  float colX, colW, sy, cy1, cy2, wy, oy, py, pw, ph, bh;
                   if (!land) {
-                      bh = cell * 1.5f; ph = cell * 2.0f;
+                      bh = cell * 1.35f; ph = cell * 1.9f;
                       colX = offX + cell * 0.5f; colW = cols * cell - cell;
-                      sy = cell * 16.8f; cy1 = cell * 19.9f; oy = cell * 24.0f; py = cell * 26.2f; pw = cell * 10f;
-                      menuCx = w / 2f; menuTitleY = cell * 4f; menuHelpY = cell * 6f;
+                      sy = cell * 14.5f;
+                      cy1 = sy + bh + cell * 1.0f;
+                      cy2 = cy1 + bh + cell * 0.2f;
+                      wy = cy2 + bh + cell * 1.0f;
+                      oy = wy + bh + cell * 1.0f;
+                      py = oy + bh + cell * 0.7f;
+                      pw = cell * 10f;
+                      menuCx = w / 2f; menuTitleY = cell * 3.5f; menuHelpY = cell * 5.2f;
                   } else {
-                      bh = cell * 1.3f; ph = cell * 1.8f;
-                      colX = w * 0.56f; colW = w * 0.40f;
-                      sy = cell * 2.1f; cy1 = cell * 4.6f; oy = cell * 8.6f; py = cell * 10.6f; pw = cell * 8f;
-                      menuCx = w * 0.27f; menuTitleY = cell * 2.6f; menuHelpY = cell * 4.3f;
+                      bh = cell * 1.15f; ph = cell * 1.6f;
+                      colX = w * 0.54f; colW = w * 0.42f;
+                      sy = cell * 1.4f;
+                      cy1 = sy + bh + cell * 0.85f;
+                      cy2 = cy1 + bh + cell * 0.18f;
+                      wy = cy2 + bh + cell * 0.85f;
+                      oy = wy + bh + cell * 0.85f;
+                      py = oy + bh + cell * 0.55f;
+                      pw = cell * 8f;
+                      menuCx = w * 0.26f; menuTitleY = cell * 2.4f; menuHelpY = cell * 4.0f;
                   }
                   // на невысоких экранах поднимаем меню, чтобы кнопка «Играть» не уходила за край
-                  float shift = Math.max(0f, py + ph + cell * 1.6f - h);
-                  sy -= shift; cy1 -= shift; oy -= shift; py -= shift;
-                  menuColX = colX; menuStyleY = sy; menuCtrlY = cy1; menuOrientY = oy;
+                  float shift = Math.max(0f, py + ph + cell * 1.5f - h);
+                  sy -= shift; cy1 -= shift; cy2 -= shift; wy -= shift; oy -= shift; py -= shift;
+                  menuColX = colX; menuStyleY = sy; menuCtrlY = cy1; menuWallsY = wy; menuOrientY = oy;
                   float gap = cell * 0.3f;
                   float sw = (colW - 2 * gap) / 3f;
                   for (int i = 0; i < 3; i++) {
                       styleR[i].set(colX + i * (sw + gap), sy, colX + i * (sw + gap) + sw, sy + bh);
                       ctrlR[i].set(colX + i * (sw + gap), cy1, colX + i * (sw + gap) + sw, cy1 + bh);
+                      ctrlR[3 + i].set(colX + i * (sw + gap), cy2, colX + i * (sw + gap) + sw, cy2 + bh);
                   }
                   float cw2 = (colW - gap) / 2f;
-                  float cy2 = cy1 + bh + cell * 0.2f;
                   for (int i = 0; i < 2; i++) {
-                      ctrlR[3 + i].set(colX + i * (cw2 + gap), cy2, colX + i * (cw2 + gap) + cw2, cy2 + bh);
+                      wallsR[i].set(colX + i * (cw2 + gap), wy, colX + i * (cw2 + gap) + cw2, wy + bh);
                       orientR[i].set(colX + i * (cw2 + gap), oy, colX + i * (cw2 + gap) + cw2, oy + bh);
                   }
                   playR.set(colX + (colW - pw) / 2f, py, colX + (colW + pw) / 2f, py + ph);
@@ -555,12 +572,17 @@ jobs:
                   }
               }
 
-              // ---------- выбор стиля и ориентации ----------
+              // ---------- выбор стиля, границ и ориентации ----------
 
               private void setTheme(int i) {
                   themeIdx = i;
                   th = themes[i];
                   prefs.edit().putInt("theme", i).apply();
+              }
+
+              private void setWalls(boolean w) {
+                  walls = w;
+                  prefs.edit().putBoolean("walls", w).apply();
               }
 
               private void setLandscape(boolean wantLand) {
@@ -586,8 +608,11 @@ jobs:
                   for (int i = 0; i < 3; i++) {
                       if (styleR[i].contains(x, y)) { setTheme(i); return true; }
                   }
-                  for (int i = 0; i < 5; i++) {
+                  for (int i = 0; i < 6; i++) {
                       if (ctrlR[i].contains(x, y)) { setCtrl(i); return true; }
+                  }
+                  for (int i = 0; i < 2; i++) {
+                      if (wallsR[i].contains(x, y)) { setWalls(i == 0); return true; }
                   }
                   if (state == READY) {
                       for (int i = 0; i < 2; i++) {
@@ -692,7 +717,12 @@ jobs:
                   int[] head = snake.get(0);
                   int nx = head[0] + dx, ny = head[1] + dy;
 
-                  if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) { crash(); return; }
+                  if (walls) {
+                      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) { crash(); return; }
+                  } else {
+                      nx = (nx + cols) % cols;
+                      ny = (ny + rows) % rows;
+                  }
 
                   ticks++;
                   // dt — сколько обычного игрового времени прошло за ход; ускорение его не меняет
@@ -897,6 +927,20 @@ jobs:
                   setDir(ndx, ndy);
               }
 
+              /** Умный тап: поворот в сторону касания относительно головы змейки. */
+              private void handleSmartTap(float x, float y) {
+                  if (snake.isEmpty()) return;
+                  int[] head = snake.get(0);
+                  float hx = offX + (head[0] + 0.5f) * cell;
+                  float hy = offY + (head[1] + 0.5f) * cell;
+                  int[] r = lastDir();
+                  if (r[0] != 0) {
+                      setDir(0, y < hy ? -1 : 1);
+                  } else {
+                      setDir(x < hx ? -1 : 1, 0);
+                  }
+              }
+
               /** Крестовина: сектор под пальцем (0 — вверх, 1 — вправо, 2 — вниз, 3 — влево). */
               private void handleDpad(float x, float y) {
                   float mx = x - padX, my = y - padY;
@@ -910,15 +954,15 @@ jobs:
                   else setDir(-1, 0);
               }
 
-              /** Свайпы: один жест — один поворот, порог длиннее обычного. */
+              /** Непрерывные свайпы: можно чертить траекторию без отрыва пальца. */
               private void updateSwipe(float x, float y) {
-                  if (swipeUsed) return;
                   float mx = x - joyAx, my = y - joyAy;
-                  if (Math.max(Math.abs(mx), Math.abs(my)) < cell * 1.8f) return;
-                  swipeUsed = true;
+                  if (Math.max(Math.abs(mx), Math.abs(my)) < cell * 0.9f) return;
                   waiting = false;
                   if (Math.abs(mx) > Math.abs(my)) setDir(mx > 0 ? 1 : -1, 0);
                   else setDir(0, my > 0 ? 1 : -1);
+                  joyAx = x;
+                  joyAy = y;
               }
 
               @Override
@@ -962,11 +1006,12 @@ jobs:
                           } else if (ctrl == CTRL_TAP) {
                               // касание левой половины экрана — поворот влево, правой — вправо
                               if (wasPlaying && !startedNow) turnRel(x >= getWidth() / 2f);
+                          } else if (ctrl == CTRL_SMART_TAP) {
+                              if (wasPlaying && !startedNow) handleSmartTap(x, y);
                           } else if ((ctrl == CTRL_PAD || ctrl == CTRL_SWIPE) && steerId == -1) {
                               steerId = id;
                               joyAx = joyX = x;
                               joyAy = joyY = y;
-                              swipeUsed = false;
                           }
                           invalidate();
                           break;
@@ -1035,6 +1080,16 @@ jobs:
                   for (int j = 1; j < rows; j++) {
                       c.drawLine(offX + cell * 0.2f, offY + j * cell, offX + cols * cell - cell * 0.2f, offY + j * cell, paint);
                   }
+
+                  // рамка поля: сплошная при стенах, пунктирная при прохождении насквозь
+                  paint.setStyle(Paint.Style.STROKE);
+                  paint.setStrokeWidth(walls ? cell * 0.12f : cell * 0.07f);
+                  paint.setColor(walls ? th.btnStroke : th.muted);
+                  if (!walls) paint.setPathEffect(dashEffect);
+                  rect.set(offX, offY, offX + cols * cell, offY + rows * cell);
+                  c.drawRoundRect(rect, cell * th.fieldRad, cell * th.fieldRad, paint);
+                  paint.setPathEffect(null);
+                  paint.setStyle(Paint.Style.FILL);
 
                   drawFoods(c);
 
@@ -1207,7 +1262,7 @@ jobs:
                       c.drawText("Яблок: " + score, lx, cell * 2.1f, paint);
                       paint.setColor(th.accent);
                       c.drawText("Длина: " + n, lx, cell * 3.0f, paint);
-                      c.drawText("цель: " + GOAL_LENGTH, lx, cell * 3.9f, paint); // на второй строке, чтобы не залезать на поле
+                      c.drawText("цель: " + GOAL_LENGTH, lx, cell * 3.9f, paint);
                       float rx = (right + getWidth()) / 2f;
                       paint.setTextAlign(Paint.Align.CENTER);
                       paint.setColor(th.muted);
@@ -1425,7 +1480,7 @@ jobs:
               private void drawMenu(Canvas c) {
                   boolean ready = state == READY;
                   paint.setTextAlign(Paint.Align.CENTER);
-                  paint.setTextSize(cell * 1.2f);
+                  paint.setTextSize(cell * 1.15f);
                   drawLineAt(c, ready ? "Обратная змейка" : "Пауза", th.accent, menuCx, menuTitleY);
 
                   String[] lines;
@@ -1446,32 +1501,40 @@ jobs:
                               "Яблок: " + score,
                               "Жизней: " + lives};
                   }
-                  paint.setTextSize(cell * 0.62f);
+                  paint.setTextSize(cell * 0.58f);
                   for (int i = 0; i < lines.length; i++) {
-                      drawLineAt(c, lines[i], th.text, menuCx, menuHelpY + i * cell * 1.0f);
+                      drawLineAt(c, lines[i], th.text, menuCx, menuHelpY + i * cell * 0.95f);
                   }
 
-                  float ts = land ? cell * 0.5f : cell * 0.55f;
+                  float ts = land ? cell * 0.45f : cell * 0.5f;
                   paint.setTextAlign(Paint.Align.LEFT);
-                  paint.setTextSize(cell * 0.6f);
-                  drawLineAt(c, "Стиль", th.muted, menuColX, menuStyleY - cell * 0.3f);
+                  paint.setTextSize(cell * 0.55f);
+                  drawLineAt(c, "Стиль", th.muted, menuColX, menuStyleY - cell * 0.25f);
                   for (int i = 0; i < 3; i++) drawChip(c, styleR[i], themes[i].name, i == themeIdx, ts);
+
                   paint.setTextAlign(Paint.Align.LEFT);
-                  paint.setTextSize(cell * 0.6f);
-                  drawLineAt(c, "Управление", th.muted, menuColX, menuCtrlY - cell * 0.3f);
-                  for (int i = 0; i < 5; i++) drawChip(c, ctrlR[i], CTRL_NAMES[i], i == ctrl, ts);
+                  paint.setTextSize(cell * 0.55f);
+                  drawLineAt(c, "Управление", th.muted, menuColX, menuCtrlY - cell * 0.25f);
+                  for (int i = 0; i < 6; i++) drawChip(c, ctrlR[i], CTRL_NAMES[i], i == ctrl, ts);
+
+                  paint.setTextAlign(Paint.Align.LEFT);
+                  paint.setTextSize(cell * 0.55f);
+                  drawLineAt(c, "Границы", th.muted, menuColX, menuWallsY - cell * 0.25f);
+                  drawChip(c, wallsR[0], "Стены", walls, ts);
+                  drawChip(c, wallsR[1], "Насквозь", !walls, ts);
+
                   if (ready) {
                       paint.setTextAlign(Paint.Align.LEFT);
-                      paint.setTextSize(cell * 0.6f);
-                      drawLineAt(c, "Экран", th.muted, menuColX, menuOrientY - cell * 0.3f);
+                      paint.setTextSize(cell * 0.55f);
+                      drawLineAt(c, "Экран", th.muted, menuColX, menuOrientY - cell * 0.25f);
                       drawChip(c, orientR[0], "Вертикально", !land, ts);
                       drawChip(c, orientR[1], "Горизонтально", land, ts);
                   }
-                  drawChip(c, playR, ready ? "ИГРАТЬ" : "ПРОДОЛЖИТЬ", true, cell * 0.85f);
+                  drawChip(c, playR, ready ? "ИГРАТЬ" : "ПРОДОЛЖИТЬ", true, cell * 0.8f);
                   if (ready) {
                       paint.setTextAlign(Paint.Align.CENTER);
-                      paint.setTextSize(cell * 0.5f);
-                      drawLineAt(c, "Версия " + versionName, th.muted, playR.centerX(), playR.bottom + cell * 1.1f);
+                      paint.setTextSize(cell * 0.48f);
+                      drawLineAt(c, "Версия " + versionName, th.muted, playR.centerX(), playR.bottom + cell * 1.0f);
                   }
               }
 
