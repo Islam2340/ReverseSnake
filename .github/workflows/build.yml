@@ -362,6 +362,7 @@ jobs:
               private int cols = 16, rows, cell, offX, offY;
               private float btnX, btnY, btnR;
               private float pauseX, pauseY, pauseR;
+              private float padAx, padAy; // точка, где палец коснулся джойстика — отсюда считается отклонение
               private float padX, padY, padR, padKx, padKy; // фиксированный джойстик (горизонтальный режим)
               private float joyR;
               private final RectF[] styleR = {new RectF(), new RectF(), new RectF()};
@@ -482,7 +483,7 @@ jobs:
                       btnX = rx;
                       btnY = h - cell * 2.7f;
                   }
-                  joyR = cell * 2.2f;
+                  joyR = cell * 2.4f;
                   layoutMenu(w, h);
                   steerId = boostId = padId = -1;
                   boosting = false;
@@ -822,8 +823,8 @@ jobs:
                   if (Math.max(ax, ay) <= dead) return;
                   waiting = false; // сдвинул джойстик — змейка поехала
                   int[] r = lastDir();
-                  float bx = ax * (r[0] != 0 ? 1.4f : 1f);
-                  float by = ay * (r[1] != 0 ? 1.4f : 1f);
+                  float bx = ax * (r[0] != 0 ? 1.6f : 1f);
+                  float by = ay * (r[1] != 0 ? 1.6f : 1f);
                   if (bx >= by) {
                       if (ax > dead) setDir(mx > 0 ? 1 : -1, 0);
                   } else {
@@ -833,24 +834,16 @@ jobs:
 
               private void updateJoystick(float x, float y) {
                   joyX = x; joyY = y;
-                  float mx = x - joyAx, my = y - joyAy;
-                  float dist = (float) Math.sqrt(mx * mx + my * my);
-                  if (dist > joyR) {
-                      float k = joyR / dist;
-                      joyAx = x - mx * k;
-                      joyAy = y - my * k;
-                      mx = x - joyAx; my = y - joyAy;
-                  }
-                  steer(mx, my, cell * 0.9f);
+                  steer(x - joyAx, y - joyAy, cell * 1.3f); // центр неподвижен: дрожание пальца не поворачивает
               }
 
               private void updatePad(float x, float y) {
-                  float mx = x - padX, my = y - padY;
+                  float mx = x - padAx, my = y - padAy;
                   float dist = (float) Math.sqrt(mx * mx + my * my);
                   float lim = padR * 0.6f;
                   if (dist > lim) { padKx = mx * lim / dist; padKy = my * lim / dist; }
                   else { padKx = mx; padKy = my; }
-                  steer(mx, my, padR * 0.25f);
+                  steer(mx, my, padR * 0.4f);
               }
 
               @Override
@@ -878,7 +871,8 @@ jobs:
                               boosting = true;
                           } else if (padId == -1 && inCircle(x, y, padX, padY, padR)) {
                               padId = id;
-                              if (wasPlaying) updatePad(x, y);
+                              padAx = x; padAy = y;      // касание само ничего не поворачивает
+                              padKx = padKy = 0;
                           } else if (steerId == -1) {
                               steerId = id;
                               joyAx = joyX = x;
@@ -1002,7 +996,10 @@ jobs:
                       c.drawCircle(joyAx, joyAy, joyR, paint);
                       paint.setStyle(Paint.Style.FILL);
                       paint.setColor(th.joyKnob);
-                      c.drawCircle(joyX, joyY, cell * 0.75f, paint);
+                      float kx = joyX - joyAx, ky = joyY - joyAy;
+                      float kd = (float) Math.sqrt(kx * kx + ky * ky);
+                      if (kd > joyR) { kx = kx * joyR / kd; ky = ky * joyR / kd; }
+                      c.drawCircle(joyAx + kx, joyAy + ky, cell * 0.75f, paint);
                   }
 
                   drawPad(c);
