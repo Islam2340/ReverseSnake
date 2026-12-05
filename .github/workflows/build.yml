@@ -256,7 +256,7 @@ jobs:
               private static final int SR = 22050;
               private static final int WAVE_SINE = 0, WAVE_SQUARE = 1, WAVE_TRI = 2, WAVE_NOISE = 3;
 
-              private final ExecutorService pool = Executors.newFixedThreadPool(3);
+              private final ExecutorService pool = Executors.newFixedThreadPool(4);
               private final Random rnd = new Random();
               private boolean enabled = true;
 
@@ -273,6 +273,7 @@ jobs:
                   pool.execute(new Runnable() {
                       @Override
                       public void run() {
+                          AudioTrack track = null;
                           try {
                               short[] pcm = synthesize(themeIdx, event);
                               if (pcm == null || pcm.length == 0) return;
@@ -285,14 +286,19 @@ jobs:
                                       .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                                       .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                                       .build();
-                              int minBuf = AudioTrack.getMinBufferSize(SR, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-                              int bufBytes = Math.max(minBuf, pcm.length * 2);
-                              AudioTrack track = new AudioTrack(attrs, fmt, bufBytes, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
-                              track.play();
+                              int bufBytes = pcm.length * 2;
+                              track = new AudioTrack(attrs, fmt, bufBytes, AudioTrack.MODE_STATIC, AudioManager.AUDIO_SESSION_ID_GENERATE);
+                              if (track.getState() != AudioTrack.STATE_INITIALIZED) return;
                               track.write(pcm, 0, pcm.length);
+                              track.play();
+                              long durMs = (pcm.length * 1000L) / SR + 80;
+                              Thread.sleep(durMs);
                               track.stop();
-                              track.release();
                           } catch (Throwable ignored) {
+                          } finally {
+                              if (track != null) {
+                                  try { track.release(); } catch (Throwable ignored) {}
+                              }
                           }
                       }
                   });
@@ -308,20 +314,20 @@ jobs:
               private short[] synthNeon(int ev) {
                   switch (ev) {
                       case APPLE:
-                          return seq(tone(520, 780, 70, WAVE_TRI, 0.32f), tone(880, 1040, 65, WAVE_SINE, 0.28f));
+                          return seq(tone(520, 780, 70, WAVE_TRI, 0.55f), tone(880, 1040, 65, WAVE_SINE, 0.5f));
                       case BIG_APPLE:
-                          return seq(tone(440, 660, 70, WAVE_TRI, 0.34f), tone(660, 990, 75, WAVE_TRI, 0.34f), tone(990, 1320, 110, WAVE_SINE, 0.32f));
+                          return seq(tone(440, 660, 70, WAVE_TRI, 0.58f), tone(660, 990, 75, WAVE_TRI, 0.58f), tone(990, 1320, 110, WAVE_SINE, 0.55f));
                       case CRYSTAL:
-                          return seq(tone(1046, 1568, 90, WAVE_SINE, 0.28f), tone(1568, 2093, 130, WAVE_SINE, 0.25f));
+                          return seq(tone(1046, 1568, 90, WAVE_SINE, 0.5f), tone(1568, 2093, 130, WAVE_SINE, 0.45f));
                       case BOMB_EAT:
-                          return tone(340, 180, 110, WAVE_TRI, 0.35f);
+                          return tone(340, 180, 110, WAVE_TRI, 0.6f);
                       case EXPLODE:
-                          return mix(tone(150, 40, 260, WAVE_TRI, 0.45f), tone(0, 0, 240, WAVE_NOISE, 0.28f));
+                          return mix(tone(150, 40, 260, WAVE_TRI, 0.7f), tone(0, 0, 240, WAVE_NOISE, 0.45f));
                       case CRASH:
-                          return tone(420, 95, 280, WAVE_TRI, 0.4f);
+                          return tone(420, 95, 280, WAVE_TRI, 0.65f);
                       case WIN:
-                          return seq(tone(523, 523, 85, WAVE_TRI, 0.32f), tone(659, 659, 85, WAVE_TRI, 0.32f),
-                                  tone(784, 784, 95, WAVE_TRI, 0.32f), tone(1046, 1175, 190, WAVE_SINE, 0.35f));
+                          return seq(tone(523, 523, 85, WAVE_TRI, 0.55f), tone(659, 659, 85, WAVE_TRI, 0.55f),
+                                  tone(784, 784, 95, WAVE_TRI, 0.55f), tone(1046, 1175, 190, WAVE_SINE, 0.6f));
                       default:
                           return null;
                   }
@@ -331,20 +337,20 @@ jobs:
               private short[] synthPastel(int ev) {
                   switch (ev) {
                       case APPLE:
-                          return tone(587, 659, 85, WAVE_SINE, 0.3f);
+                          return tone(587, 659, 85, WAVE_SINE, 0.55f);
                       case BIG_APPLE:
-                          return seq(tone(523, 523, 80, WAVE_SINE, 0.3f), tone(784, 784, 130, WAVE_SINE, 0.32f));
+                          return seq(tone(523, 523, 80, WAVE_SINE, 0.55f), tone(784, 784, 130, WAVE_SINE, 0.58f));
                       case CRYSTAL:
-                          return seq(tone(880, 880, 75, WAVE_SINE, 0.24f), tone(1318, 1318, 140, WAVE_SINE, 0.22f));
+                          return seq(tone(880, 880, 75, WAVE_SINE, 0.45f), tone(1318, 1318, 140, WAVE_SINE, 0.42f));
                       case BOMB_EAT:
-                          return tone(294, 220, 95, WAVE_SINE, 0.3f);
+                          return tone(294, 220, 95, WAVE_SINE, 0.55f);
                       case EXPLODE:
-                          return mix(tone(130, 55, 190, WAVE_SINE, 0.38f), tone(0, 0, 150, WAVE_NOISE, 0.16f));
+                          return mix(tone(130, 55, 190, WAVE_SINE, 0.65f), tone(0, 0, 150, WAVE_NOISE, 0.3f));
                       case CRASH:
-                          return seq(tone(260, 200, 110, WAVE_SINE, 0.34f), tone(180, 130, 150, WAVE_SINE, 0.32f));
+                          return seq(tone(260, 200, 110, WAVE_SINE, 0.6f), tone(180, 130, 150, WAVE_SINE, 0.55f));
                       case WIN:
-                          return seq(tone(523, 523, 95, WAVE_SINE, 0.28f), tone(659, 659, 95, WAVE_SINE, 0.28f),
-                                  tone(784, 784, 180, WAVE_SINE, 0.3f));
+                          return seq(tone(523, 523, 95, WAVE_SINE, 0.52f), tone(659, 659, 95, WAVE_SINE, 0.52f),
+                                  tone(784, 784, 180, WAVE_SINE, 0.55f));
                       default:
                           return null;
                   }
@@ -354,22 +360,22 @@ jobs:
               private short[] synthRetro(int ev) {
                   switch (ev) {
                       case APPLE:
-                          return seq(tone(660, 660, 45, WAVE_SQUARE, 0.22f), tone(990, 990, 55, WAVE_SQUARE, 0.22f));
+                          return seq(tone(660, 660, 45, WAVE_SQUARE, 0.4f), tone(990, 990, 55, WAVE_SQUARE, 0.4f));
                       case BIG_APPLE:
-                          return seq(tone(523, 523, 50, WAVE_SQUARE, 0.22f), tone(659, 659, 50, WAVE_SQUARE, 0.22f),
-                                  tone(1046, 1046, 95, WAVE_SQUARE, 0.24f));
+                          return seq(tone(523, 523, 50, WAVE_SQUARE, 0.4f), tone(659, 659, 50, WAVE_SQUARE, 0.4f),
+                                  tone(1046, 1046, 95, WAVE_SQUARE, 0.42f));
                       case CRYSTAL:
-                          return seq(tone(784, 1046, 60, WAVE_SQUARE, 0.2f), tone(1046, 1568, 90, WAVE_SQUARE, 0.2f));
+                          return seq(tone(784, 1046, 60, WAVE_SQUARE, 0.38f), tone(1046, 1568, 90, WAVE_SQUARE, 0.38f));
                       case BOMB_EAT:
-                          return seq(tone(260, 260, 45, WAVE_SQUARE, 0.22f), tone(180, 180, 65, WAVE_SQUARE, 0.22f));
+                          return seq(tone(260, 260, 45, WAVE_SQUARE, 0.4f), tone(180, 180, 65, WAVE_SQUARE, 0.4f));
                       case EXPLODE:
-                          return tone(0, 0, 260, WAVE_NOISE, 0.32f);
+                          return tone(0, 0, 260, WAVE_NOISE, 0.55f);
                       case CRASH:
-                          return seq(tone(330, 330, 80, WAVE_SQUARE, 0.24f), tone(247, 247, 85, WAVE_SQUARE, 0.24f),
-                                  tone(165, 110, 160, WAVE_SQUARE, 0.24f));
+                          return seq(tone(330, 330, 80, WAVE_SQUARE, 0.42f), tone(247, 247, 85, WAVE_SQUARE, 0.42f),
+                                  tone(165, 110, 160, WAVE_SQUARE, 0.42f));
                       case WIN:
-                          return seq(tone(523, 523, 70, WAVE_SQUARE, 0.22f), tone(659, 659, 70, WAVE_SQUARE, 0.22f),
-                                  tone(784, 784, 70, WAVE_SQUARE, 0.22f), tone(1046, 1046, 170, WAVE_SQUARE, 0.24f));
+                          return seq(tone(523, 523, 70, WAVE_SQUARE, 0.4f), tone(659, 659, 70, WAVE_SQUARE, 0.4f),
+                                  tone(784, 784, 70, WAVE_SQUARE, 0.4f), tone(1046, 1046, 170, WAVE_SQUARE, 0.42f));
                       default:
                           return null;
                   }
@@ -396,7 +402,6 @@ jobs:
                               sample = 4.0 * Math.abs(p - 0.5) - 1.0;
                           }
                       }
-                      // плавная атака и затухание, чтобы не было щелчков
                       float env = t < 0.06f ? (t / 0.06f) : (float) Math.pow(1f - t, 1.4);
                       out[i] = (short) Math.max(-32767, Math.min(32767, sample * env * vol * 32767));
                   }
