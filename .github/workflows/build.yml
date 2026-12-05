@@ -515,8 +515,8 @@ jobs:
               private static final float BOMB_FUSE = 20f;
               private static final int START_LIVES = 3;
               private static final int APPLES_PER_LIFE = 20;
-              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_SPLIT = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5;
-              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "4 кнопки", "Свайпы", "Умный тап"};
+              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_SPLIT = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5, CTRL_DIAG = 6;
+              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "4 кнопки", "Свайпы", "Умный тап", "Л↓ / П↑"};
 
               // ---------- стили оформления ----------
 
@@ -625,7 +625,7 @@ jobs:
               private final RectF soundR = new RectF();
               private final RectF[] orientR = {new RectF(), new RectF()};
               private final RectF playR = new RectF();
-              private final RectF[] ctrlR = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};
+              private final RectF[] ctrlR = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};
               private float menuCtrlY, menuWallsY;
               private int ctrl = CTRL_PAD;                 // выбранный способ управления
               private float tlX, tlY, tlR, trX, trY, trR;  // кнопки «поворот влево / вправо»
@@ -671,7 +671,7 @@ jobs:
                   best = prefs.getInt("bestStages", 0);
                   themeIdx = Math.max(0, Math.min(themes.length - 1, prefs.getInt("theme", 0)));
                   th = themes[themeIdx];
-                  ctrl = Math.max(0, Math.min(CTRL_SMART_TAP, prefs.getInt("ctrl", CTRL_PAD)));
+                  ctrl = Math.max(0, Math.min(CTRL_DIAG, prefs.getInt("ctrl", CTRL_PAD)));
                   walls = prefs.getBoolean("walls", true);
                   sound.setEnabled(prefs.getBoolean("sound", true));
                   String v = "";
@@ -775,6 +775,19 @@ jobs:
                           // по центру: пауза сверху, ускорение снизу
                           pauseR = cell * 0.9f; pauseX = w / 2f; pauseY = cy - cell * 1.8f;
                           btnR = cell * 1.4f; btnX = w / 2f; btnY = cy + cell * 1.15f;
+                      } else if (ctrl == CTRL_DIAG) {
+                          spR = cell * 1.45f;
+                          // слева: влево (3) и вниз (2)
+                          spX[3] = offX + spR + cell * 0.2f;
+                          spX[2] = spX[3] + spR * 2f + cell * 0.25f;
+                          spY[3] = spY[2] = cy;
+                          // справа: вверх (0) и вправо (1)
+                          spX[1] = offX + cols * cell - spR - cell * 0.2f;
+                          spX[0] = spX[1] - spR * 2f - cell * 0.25f;
+                          spY[0] = spY[1] = cy;
+                          // по центру: пауза сверху, ускорение снизу
+                          pauseR = cell * 0.9f; pauseX = w / 2f; pauseY = cy - cell * 1.8f;
+                          btnR = cell * 1.35f; btnX = w / 2f; btnY = cy + cell * 1.25f;
                       }
                   } else {
                       float colW = offX;
@@ -801,6 +814,20 @@ jobs:
                           spY[2] = h - spR - cell * 0.4f;
                           spY[0] = spY[2] - spR * 2f - cell * 0.3f;
                           // пауза справа сверху, ускорение слева над влево/вправо
+                          pauseR = cell * 0.9f; pauseX = rx; pauseY = cell * 1.8f;
+                          btnR = Math.min(cell * 1.3f, colW * 0.32f);
+                          btnX = colW / 2f; btnY = cell * 7.2f;
+                      } else if (ctrl == CTRL_DIAG) {
+                          spR = Math.min(cell * 1.3f, colW * 0.23f);
+                          // слева: влево (3) и вниз (2)
+                          spX[3] = colW / 2f - spR - cell * 0.15f;
+                          spX[2] = colW / 2f + spR + cell * 0.15f;
+                          spY[3] = spY[2] = h - spR - cell * 1.2f;
+                          // справа: вверх (0) и вправо (1)
+                          spX[0] = rx - spR - cell * 0.15f;
+                          spX[1] = rx + spR + cell * 0.15f;
+                          spY[0] = spY[1] = h - spR - cell * 1.2f;
+                          // пауза справа сверху, ускорение слева над влево/вниз
                           pauseR = cell * 0.9f; pauseX = rx; pauseY = cell * 1.8f;
                           btnR = Math.min(cell * 1.3f, colW * 0.32f);
                           btnX = colW / 2f; btnY = cell * 7.2f;
@@ -837,12 +864,15 @@ jobs:
                   float shift = Math.max(0f, py + ph + cell * 1.5f - h);
                   sy -= shift; cy1 -= shift; cy2 -= shift; wy -= shift; oy -= shift; py -= shift;
                   menuColX = colX; menuStyleY = sy; menuCtrlY = cy1; menuWallsY = wy; menuOrientY = oy;
-                  float gap = cell * 0.3f;
+                  float gap = cell * 0.25f;
                   float sw = (colW - 2 * gap) / 3f;
+                  float sw4 = (colW - 3 * gap) / 4f;
                   for (int i = 0; i < 3; i++) {
                       styleR[i].set(colX + i * (sw + gap), sy, colX + i * (sw + gap) + sw, sy + bh);
-                      ctrlR[i].set(colX + i * (sw + gap), cy1, colX + i * (sw + gap) + sw, cy1 + bh);
-                      ctrlR[3 + i].set(colX + i * (sw + gap), cy2, colX + i * (sw + gap) + sw, cy2 + bh);
+                      ctrlR[4 + i].set(colX + i * (sw + gap), cy2, colX + i * (sw + gap) + sw, cy2 + bh);
+                  }
+                  for (int i = 0; i < 4; i++) {
+                      ctrlR[i].set(colX + i * (sw4 + gap), cy1, colX + i * (sw4 + gap) + sw4, cy1 + bh);
                   }
                   // Границы (2 чипа) + Звук (1 чип) в одну строку
                   wallsR[0].set(colX, wy, colX + sw, wy + bh);
@@ -907,7 +937,7 @@ jobs:
                   for (int i = 0; i < 3; i++) {
                       if (styleR[i].contains(x, y)) { setTheme(i); return true; }
                   }
-                  for (int i = 0; i < 6; i++) {
+                  for (int i = 0; i < CTRL_NAMES.length; i++) {
                       if (ctrlR[i].contains(x, y)) { setCtrl(i); return true; }
                   }
                   for (int i = 0; i < 2; i++) {
@@ -1324,7 +1354,7 @@ jobs:
                           } else if (ctrl == CTRL_TURNS && rightId == -1 && inCircle(x, y, trX, trY, trR)) {
                               rightId = id;
                               if (wasPlaying) turnRel(true);
-                          } else if (ctrl == CTRL_SPLIT) {
+                          } else if (ctrl == CTRL_SPLIT || ctrl == CTRL_DIAG) {
                               int[][] dirs = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
                               for (int k = 0; k < 4; k++) {
                                   if (spId[k] == -1 && inCircle(x, y, spX[k], spY[k], spR)) {
@@ -1740,7 +1770,7 @@ jobs:
                   } else if (ctrl == CTRL_TURNS) {
                       drawTurnBig(c, tlX, tlY, tlR, leftId != -1, false);
                       drawTurnBig(c, trX, trY, trR, rightId != -1, true);
-                  } else if (ctrl == CTRL_SPLIT) {
+                  } else if (ctrl == CTRL_SPLIT || ctrl == CTRL_DIAG) {
                       drawSplit(c);
                   }
               }
@@ -1838,6 +1868,7 @@ jobs:
                   }
 
                   float ts = land ? cell * 0.45f : cell * 0.5f;
+                  float ts4 = land ? cell * 0.4f : cell * 0.44f;
                   paint.setTextAlign(Paint.Align.LEFT);
                   paint.setTextSize(cell * 0.55f);
                   drawLineAt(c, "Стиль", th.muted, menuColX, menuStyleY - cell * 0.25f);
@@ -1846,7 +1877,9 @@ jobs:
                   paint.setTextAlign(Paint.Align.LEFT);
                   paint.setTextSize(cell * 0.55f);
                   drawLineAt(c, "Управление", th.muted, menuColX, menuCtrlY - cell * 0.25f);
-                  for (int i = 0; i < 6; i++) drawChip(c, ctrlR[i], CTRL_NAMES[i], i == ctrl, ts);
+                  for (int i = 0; i < CTRL_NAMES.length; i++) {
+                      drawChip(c, ctrlR[i], CTRL_NAMES[i], i == ctrl, i < 4 ? ts4 : ts);
+                  }
 
                   paint.setTextAlign(Paint.Align.LEFT);
                   paint.setTextSize(cell * 0.55f);
