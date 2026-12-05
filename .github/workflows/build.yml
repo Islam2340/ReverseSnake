@@ -463,9 +463,9 @@ jobs:
                       pauseY = btnY;
                       pauseR = cell * 1.2f;
                   } else {
-                      cell = (int) (h / 15f);
-                      offY = (int) (cell * 2.5f);
-                      rows = Math.max(8, (int) ((h - offY - cell * 0.4f) / cell));
+                      cell = (int) (h / 14.6f);
+                      rows = Math.max(8, (int) ((h - cell * 0.6f) / cell)); // поле почти во всю высоту
+                      offY = (h - rows * cell) / 2;
                       cols = Math.max(12, (int) ((w - cell * 10.8f) / cell));
                       offX = (w - cols * cell) / 2;
                       float colW = offX; // ширина свободной колонки слева и справа
@@ -1102,6 +1102,32 @@ jobs:
               private void drawHud(Canvas c, int n) {
                   float right = offX + cols * cell;
                   paint.setStyle(Paint.Style.FILL);
+                  if (land) {
+                      // горизонтально: уровень и яблоки — слева, рекорд и жизни — справа, поле на всю высоту
+                      float lx = cell * 0.45f;
+                      paint.setTextAlign(Paint.Align.LEFT);
+                      paint.setTextSize(cell * 0.6f);
+                      paint.setColor(th.text);
+                      c.drawText("Уровень " + level, lx, cell * 1.2f, paint);
+                      c.drawText("Яблок: " + score, lx, cell * 2.1f, paint);
+                      paint.setColor(th.accent);
+                      c.drawText("Длина: " + n + " → цель " + GOAL_LENGTH, lx, cell * 3.0f, paint);
+                      float rx = (right + getWidth()) / 2f;
+                      paint.setTextAlign(Paint.Align.CENTER);
+                      paint.setColor(th.muted);
+                      c.drawText("Рекорд:", rx, cell * 4.9f, paint);
+                      paint.setColor(th.text);
+                      c.drawText(best + " ст.", rx, cell * 5.8f, paint);
+                      float cnt = lives > 5 ? 2.5f : lives;
+                      drawLives(c, rx + cnt * cell * 0.5f, cell * 7.0f);
+                      if (freezeLeft > 0) {
+                          paint.setColor(th.crystal);
+                          paint.setTextAlign(Paint.Align.CENTER);
+                          paint.setTextSize(cell * 0.7f);
+                          c.drawText("Заморозка: " + (int) Math.ceil(freezeLeft), offX + cols * cell / 2f, offY + cell * 0.9f, paint);
+                      }
+                      return;
+                  }
                   paint.setColor(th.text);
                   paint.setTextAlign(Paint.Align.LEFT);
                   paint.setTextSize(cell * 0.7f);
@@ -1122,7 +1148,7 @@ jobs:
 
               private void drawLives(Canvas c, float right, float cy) {
                   float s = cell * 0.36f;
-                  int shown = Math.min(lives, 5);
+                  int shown = lives > 5 ? 1 : lives; // много жизней: одно сердце и «×N»
                   for (int k = 0; k < shown; k++) {
                       drawHeart(c, right - cell * 0.5f - k * cell * 1.0f, cy, s);
                   }
@@ -1131,7 +1157,7 @@ jobs:
                       paint.setColor(th.heart);
                       paint.setTextAlign(Paint.Align.RIGHT);
                       paint.setTextSize(cell * 0.7f);
-                      c.drawText("×" + lives, right - cell * 5.3f, cy + cell * 0.25f, paint);
+                      c.drawText("×" + lives, right - cell * 1.1f, cy + cell * 0.25f, paint);
                   }
               }
 
