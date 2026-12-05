@@ -250,12 +250,14 @@ jobs:
           public class GameView extends View {
 
               private static final int COLS = 16;
-              private static final int READY = 0, PLAY = 1, OVER = 2, LEVEL_DONE = 3, LIFE_LOST = 4;
+              private static final int READY = 0, PLAY = 1, OVER = 2, LEVEL_DONE = 3, LIFE_LOST = 4, PAUSED = 5;
               private static final int GOAL_LENGTH = 2;
               private static final float BOOST_FACTOR = 2.2f;
               private static final int BIG_LIFE = 90;     // сколько ходов живёт большое яблоко
               private static final int BONUS_LIFE = 70;   // сколько ходов живёт кристалл заморозки
               private static final int FREEZE_TICKS = 50; // сколько ходов змейка не растёт после кристалла
+              private static final float BOMB_FUSE = 6f; // таймер бомбы в обычных ходах
+              private static final int BOMB_LIFE = 70;    // сколько ходов бомба лежит на поле
               private static final int START_LIVES = 3;
               private static final int APPLES_PER_LIFE = 20;
 
@@ -279,10 +281,16 @@ jobs:
               private int state = READY;
               private int level = 1, score = 0, best = 0, ticks = 0;
               private int lives = START_LIVES;
-              private int freezeLeft = 0;
+              private float freezeLeft = 0; // в «обычных» ходах, ускорение не влияет
+              private float clock = 0;      // игровое время в «обычных» ходах, ускорение не влияет
               private long lastEnd = 0;
               private int steerId = -1, boostId = -1, upId = -1, dnId = -1;
               private boolean boosting = false;
+              private int bombIdx = -1;      // номер сегмента, в котором сидит проглоченная бомба
+              private float bombFuse = 0;
+              private int boomX, boomY;
+              private long boomUntil = 0;
+              private float pauseX, pauseR;
               private float joyAx, joyAy, joyX, joyY; // джойстик: центр и положение пальца
               private String toast = null;
               private long toastUntil = 0;
@@ -301,7 +309,7 @@ jobs:
               public GameView(Context context) {
                   super(context);
                   prefs = context.getSharedPreferences("snake", Context.MODE_PRIVATE);
-                  best = prefs.getInt("best", 0);
+                  best = prefs.getInt("bestStages", 0); // рекорд — число пройденных стадий
                   String v = "";
                   try {
                       v = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
@@ -310,9 +318,22 @@ jobs:
                   versionName = v == null ? "" : v;
               }
 
+              private float baseDelay() {
+                  return Math.max(80, 190 - level * 10);
+              }
+
               private long tickDelay() {
-                  float base = Math.max(80, 190 - level * 10);
+                  float base = baseDelay();
                   return (long) (boosting ? Math.max(35f, base / BOOST_FACTOR) : base);
+              }
+
+              /** Сколько игровых «обычных» ходов прошло с момента появления предмета. */
+              private float age(int[] f) {
+                  return clock - f[3] / 100f;
+              }
+
+              private boolean blinkOff() {
+                  return (System.currentTimeMillis() / 120) % 2 == 0;
               }
 
               private int growEvery() {
@@ -338,6 +359,8 @@ jobs:
                   turnX = offX + turnR + cell * 0.3f;
                   upY = btnY - turnR - cell * 0.2f;   // верхняя кнопка
                   dnY = btnY + turnR + cell * 0.2f;   // нижняя — прямо под ней
+                  pauseX = w / 2f;
+                  pauseR = cell * 1.2f;
                   joyR = cell * 2.2f;
                   startLevel();
               }
@@ -347,7 +370,7 @@ jobs:
                   super.onWindowVisibilityChanged(visibility);
                   if (visibility != VISIBLE) {
                       handler.removeCallbacks(loop);
-                      if (state == PLAY) state = READY; // пауза при сворачивании
+                      if (state == PLAY) pauseGame(); // пауза при сворачивании
                       boosting = false; boostId = -1; steerId = -1; upId = -1; dnId = -1;
                   }
               }
@@ -362,7 +385,9 @@ jobs:
                   for (int i = 0; i < len; i++) snake.add(new int[]{len - 1 - i, y});
                   dx = 1; dy = 0;
                   ticks = 0;
+                  clock = 0;
                   freezeLeft = 0;
+                  bombIdx = -1;
                   refillFoods();
                   state = READY;
                   invalidate();
@@ -395,7 +420,22 @@ jobs:
                   for (int tries = 0; tries < 30; tries++) {
                       int x = rnd.nextInt(COLS), y = rnd.nextInt(rows);
                       if (isFree(x, y)) {
-                          foods.add(new int[]{x, y, 2, ticks});
+                          foods.add(new int[]{x, y, 2, (int) (clock * 100)});
+                          return;
+                      }
+                  }
+              }
+
+              private boolean hasBomb() {
+                  for (int[] f : foods) if (f[2] == 3) return true;
+                  return false;
+              }
+
+              private void spawnBomb() {
+                  for (int tries = 0; tries < 30; tries++) {
+                      int x = rnd.nextInt(COLS), y = rnd.nextInt(rows);
+                      if (isFree(x, y)) {
+                          foods.add(new int[]{x, y, 3, (int) (clock * 100)});
                           return;
                       }
                   }
@@ -405,7 +445,7 @@ jobs:
                   for (int tries = 0; tries < 30; tries++) {
                       int x = rnd.nextInt(COLS - 1), y = rnd.nextInt(rows - 1);
                       if (isFree(x, y) && isFree(x + 1, y) && isFree(x, y + 1) && isFree(x + 1, y + 1)) {
-                          foods.add(new int[]{x, y, 1, ticks});
+                          foods.add(new int[]{x, y, 1, (int) (clock * 100)});
                           return;
                       }
                   }
@@ -441,22 +481,31 @@ jobs:
                   if (nx < 0 || ny < 0 || nx >= COLS || ny >= rows) { crash(); return; }
 
                   ticks++;
+                  // dt — сколько обычного игрового времени прошло за этот ход.
+                  // Ускорение делает быстрее только змейку: рост, заморозка и таймеры не ускоряются.
+                  float dt = tickDelay() / baseDelay();
+                  float prevClock = clock;
+                  clock += dt;
                   for (int i = foods.size() - 1; i >= 0; i--) {
                       int[] f = foods.get(i);
-                      if ((f[2] == 1 && ticks - f[3] > BIG_LIFE) || (f[2] == 2 && ticks - f[3] > BONUS_LIFE)) {
+                      if ((f[2] == 1 && age(f) > BIG_LIFE) || (f[2] == 2 && age(f) > BONUS_LIFE)
+                              || (f[2] == 3 && age(f) > BOMB_LIFE)) {
                           foods.remove(i); // большое яблоко или кристалл пропали
                       }
                   }
-                  if (!hasBig() && rnd.nextInt(60) == 0) spawnBig();
-                  if (!hasBonus() && rnd.nextInt(90) == 0) spawnBonus();
+                  if (!hasBig() && rnd.nextFloat() < dt / 60f) spawnBig();
+                  if (!hasBonus() && rnd.nextFloat() < dt / 90f) spawnBonus();
+                  if (level >= 2 && bombIdx < 0 && !hasBomb() && rnd.nextFloat() < dt / 110f) spawnBomb();
 
                   int fi = foodAt(nx, ny);
                   int type = fi >= 0 ? foods.get(fi)[2] : -1;
                   boolean eat = type == 0 || type == 1;
                   boolean bonus = type == 2;
+                  boolean bomb = type == 3;
                   boolean big = type == 1;
-                  boolean grow = !eat && freezeLeft <= 0 && ticks % growEvery() == 0;
-                  if (freezeLeft > 0) freezeLeft--;
+                  boolean due = (int) (clock / growEvery()) > (int) (prevClock / growEvery());
+                  boolean grow = !eat && freezeLeft <= 0 && due;
+                  if (freezeLeft > 0) freezeLeft = Math.max(0, freezeLeft - dt);
 
                   // хвост освободит клетку, если змейка не растёт
                   int occupied = snake.size() - (grow ? 0 : 1);
@@ -466,9 +515,21 @@ jobs:
                   }
 
                   snake.add(0, new int[]{nx, ny});
+                  if (bombIdx >= 0) bombIdx++; // бомба в животе уезжает к хвосту
                   int removes = eat ? (big ? 6 : 3) : (grow ? 0 : 1); // обычное яблоко: -2, большое: -5
                   for (int i = 0; i < removes && snake.size() > 1; i++) {
                       snake.remove(snake.size() - 1);
+                  }
+
+                  if (bombIdx >= snake.size()) {
+                      bombIdx = -1;
+                      showToast("Бомба вышла!");
+                  } else if (bombIdx >= 0) {
+                      bombFuse -= dt; // таймер идёт в обычном времени, ускорение его не меняет
+                      if (bombFuse <= 0) {
+                          explode();
+                          if (state != PLAY) return;
+                      }
                   }
 
                   if (eat) {
@@ -486,6 +547,12 @@ jobs:
                       foods.remove(fi);
                       freezeLeft = FREEZE_TICKS;
                       performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                  } else if (bomb) {
+                      foods.remove(fi);
+                      bombIdx = 0;
+                      bombFuse = BOMB_FUSE;
+                      showToast("Бомба проглочена!");
+                      performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                   }
               }
 
@@ -494,11 +561,34 @@ jobs:
                   toastUntil = System.currentTimeMillis() + 1600;
               }
 
-              private void saveBest() {
-                  if (score > best) {
-                      best = score;
-                      prefs.edit().putInt("best", best).apply();
+              /** Рекорд — наибольшее число пройденных стадий. */
+              private void saveBest(int stagesCleared) {
+                  if (stagesCleared > best) {
+                      best = stagesCleared;
+                      prefs.edit().putInt("bestStages", best).apply();
                   }
+              }
+
+              /** Бомба взрывается в животе там, где её застал конец таймера: всё от места взрыва до хвоста отрывает. */
+              private void explode() {
+                  int idx = Math.min(bombIdx, snake.size() - 1);
+                  int[] seg = snake.get(idx);
+                  boomX = seg[0]; boomY = seg[1];
+                  boomUntil = System.currentTimeMillis() + 600;
+                  int keep = Math.max(1, bombIdx - 1);
+                  while (snake.size() > keep) snake.remove(snake.size() - 1);
+                  bombIdx = -1;
+                  performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                  showToast("БУМ!");
+                  if (snake.size() <= GOAL_LENGTH) levelDone();
+              }
+
+              private void pauseGame() {
+                  state = PAUSED;
+                  lastEnd = System.currentTimeMillis();
+                  handler.removeCallbacks(loop);
+                  boosting = false; boostId = -1; steerId = -1; upId = -1; dnId = -1;
+                  invalidate();
               }
 
               /** Столкновение: минус жизнь; если жизни кончились — конец игры. */
@@ -506,14 +596,13 @@ jobs:
                   lives--;
                   state = lives > 0 ? LIFE_LOST : OVER;
                   lastEnd = System.currentTimeMillis();
-                  saveBest();
                   performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
               }
 
               private void levelDone() {
                   state = LEVEL_DONE;
                   lastEnd = System.currentTimeMillis();
-                  saveBest();
+                  saveBest(level);
               }
 
               // ---------- управление ----------
@@ -601,7 +690,9 @@ jobs:
                           float x = e.getX(idx), y = e.getY(idx);
                           boolean wasPlaying = state == PLAY;
                           tryStart();
-                          if (inCircle(x, y, btnX, btnY, btnR)) {
+                          if (wasPlaying && inCircle(x, y, pauseX, btnY, pauseR)) {
+                              pauseGame();
+                          } else if (inCircle(x, y, btnX, btnY, btnR)) {
                               boostId = id;
                               boosting = true;
                           } else if (inCircle(x, y, turnX, upY, turnR)) {
@@ -657,8 +748,19 @@ jobs:
 
                   // яблоки, большие яблоки, кристаллы
                   for (int[] f : foods) {
+                      if (f[2] == 3) {
+                          if (BOMB_LIFE - age(f) < 15 && blinkOff()) continue; // мигает
+                          float mx = offX + (f[0] + 0.5f) * cell, my = offY + (f[1] + 0.5f) * cell;
+                          paint.setColor(0xFF2B2F36);
+                          c.drawCircle(mx, my, cell * 0.42f, paint);
+                          paint.setColor(0xFF59616E);
+                          c.drawCircle(mx - cell * 0.14f, my - cell * 0.14f, cell * 0.1f, paint);
+                          paint.setColor(0xFFFFB02E);
+                          c.drawCircle(mx + cell * 0.26f, my - cell * 0.42f, cell * 0.11f, paint);
+                          continue;
+                      }
                       if (f[2] == 2) {
-                          if (BONUS_LIFE - (ticks - f[3]) < 20 && ticks % 2 == 0) continue; // мигает
+                          if (BONUS_LIFE - age(f) < 20 && blinkOff()) continue; // мигает
                           float qx = offX + (f[0] + 0.5f) * cell, qy = offY + (f[1] + 0.5f) * cell;
                           float r = cell * 0.46f;
                           paint.setColor(0xFF6FE3FF);
@@ -674,7 +776,7 @@ jobs:
                           continue;
                       }
                       if (f[2] == 1) {
-                          if (BIG_LIFE - (ticks - f[3]) < 25 && ticks % 2 == 0) continue; // мигает
+                          if (BIG_LIFE - age(f) < 25 && blinkOff()) continue; // мигает
                           float bx = offX + (f[0] + 1f) * cell, by = offY + (f[1] + 1f) * cell;
                           paint.setColor(0xFFFF8A2B);
                           c.drawCircle(bx, by, cell * 0.92f, paint);
@@ -705,6 +807,31 @@ jobs:
                       c.drawRoundRect(rect, cell * 0.3f, cell * 0.3f, paint);
                   }
 
+                  // проглоченная бомба: сидит в сегменте и отсчитывает время
+                  if (bombIdx >= 0 && bombIdx < n) {
+                      int[] bs = snake.get(bombIdx);
+                      float bcx = offX + (bs[0] + 0.5f) * cell, bcy = offY + (bs[1] + 0.5f) * cell;
+                      float secs = bombFuse * baseDelay() / 1000f;
+                      paint.setStyle(Paint.Style.FILL);
+                      paint.setColor(secs < 1.2f && blinkOff() ? 0xFFFF4D5A : 0xFF111111);
+                      c.drawCircle(bcx, bcy, cell * 0.46f, paint);
+                      paint.setColor(Color.WHITE);
+                      paint.setTextAlign(Paint.Align.CENTER);
+                      paint.setTextSize(cell * 0.6f);
+                      c.drawText(String.valueOf((int) Math.ceil(secs)), bcx, bcy + cell * 0.21f, paint);
+                  }
+                  long nowMs = System.currentTimeMillis();
+                  if (nowMs < boomUntil) {
+                      float t = 1f - (boomUntil - nowMs) / 600f;
+                      int alpha = (int) (255 * (1f - t));
+                      float bx = offX + (boomX + 0.5f) * cell, by = offY + (boomY + 0.5f) * cell;
+                      paint.setStyle(Paint.Style.FILL);
+                      paint.setColor((alpha << 24) | 0xFF8A2B);
+                      c.drawCircle(bx, by, cell * (0.5f + 2.6f * t), paint);
+                      paint.setColor((alpha << 24) | 0xFFE86B);
+                      c.drawCircle(bx, by, cell * (0.3f + 1.4f * t), paint);
+                  }
+
                   // HUD
                   float right = offX + COLS * cell;
                   paint.setColor(Color.WHITE);
@@ -715,13 +842,13 @@ jobs:
                   c.drawText("Длина: " + n + " → цель " + GOAL_LENGTH, offX, cell * 2.1f, paint);
                   paint.setColor(0xFF8899AA);
                   paint.setTextAlign(Paint.Align.RIGHT);
-                  c.drawText("Рекорд " + best, right, cell * 1.2f, paint);
+                  c.drawText("Рекорд: " + best + " ст.", right, cell * 1.2f, paint);
                   drawLives(c, right, cell * 1.85f);
 
                   if (freezeLeft > 0) {
                       paint.setColor(0xFF6FE3FF);
                       paint.setTextAlign(Paint.Align.CENTER);
-                      c.drawText("Заморозка: " + freezeLeft, getWidth() / 2f, offY + cell * 0.9f, paint);
+                      c.drawText("Заморозка: " + (int) Math.ceil(freezeLeft), getWidth() / 2f, offY + cell * 0.9f, paint);
                   }
 
                   // джойстик
@@ -739,6 +866,7 @@ jobs:
                   }
 
                   drawBoostButton(c);
+                  drawPauseButton(c);
                   drawTurnButton(c, upY, upId != -1, true);
                   drawTurnButton(c, dnY, dnId != -1, false);
 
@@ -824,6 +952,23 @@ jobs:
                   c.drawPath(path, paint);
               }
 
+              private void drawPauseButton(Canvas c) {
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setColor(0xFF223445);
+                  c.drawCircle(pauseX, btnY, pauseR, paint);
+                  paint.setStyle(Paint.Style.STROKE);
+                  paint.setStrokeWidth(cell * 0.1f);
+                  paint.setColor(0xFF5C7C99);
+                  c.drawCircle(pauseX, btnY, pauseR, paint);
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setColor(0xFFE0E6EE);
+                  float bw = pauseR * 0.2f, bh = pauseR * 0.55f;
+                  rect.set(pauseX - bw * 2f, btnY - bh, pauseX - bw * 0.6f, btnY + bh);
+                  c.drawRoundRect(rect, bw * 0.3f, bw * 0.3f, paint);
+                  rect.set(pauseX + bw * 0.6f, btnY - bh, pauseX + bw * 2f, btnY + bh);
+                  c.drawRoundRect(rect, bw * 0.3f, bw * 0.3f, paint);
+              }
+
               private void drawLine(Canvas c, String text, int color, float y) {
                   paint.setColor(color);
                   c.drawText(text, getWidth() / 2f, y, paint);
@@ -848,13 +993,14 @@ jobs:
                               "Веди пальцем по полю — как джойстик.",
                               "Слева: верхняя кнопка — против часовой,",
                               "нижняя — по часовой.",
-                              "Справа — ускорение (держи).",
+                              "Справа — ускорение, по центру — пауза.",
                               "Большое яблоко 2×2: сразу −5.",
                               "Голубой кристалл: стоп-рост на время.",
+                              "Бомба: проглотил — взорвётся в животе.",
                               "3 жизни, +1 жизнь за каждые 20 яблок.",
                       };
                       int[] col = {0xFFFFFFFF, 0xFFFFFFFF, 0xFFB6FF6B, 0xFF8FD3FF, 0xFF8FD3FF,
-                              0xFFFFE86B, 0xFFFF9A3D, 0xFF6FE3FF, 0xFFFF6B8B};
+                              0xFFFFE86B, 0xFFFF9A3D, 0xFF6FE3FF, 0xFFC0C6CF, 0xFFFF6B8B};
                       for (int i = 0; i < t.length; i++) {
                           drawLine(c, t[i], col[i], y);
                           y += cell * 1.05f;
@@ -870,12 +1016,16 @@ jobs:
                   String title, line1, line2;
                   if (state == OVER) {
                       title = "Игра окончена";
-                      line1 = "Яблок съедено: " + score;
+                      line1 = "Стадий пройдено: " + (level - 1) + ", яблок: " + score;
                       line2 = "Коснись экрана — заново";
                   } else if (state == LEVEL_DONE) {
                       title = "Уровень пройден!";
-                      line1 = "Змейка сжалась до минимума";
+                      line1 = "Пройдено стадий: " + level;
                       line2 = "Коснись — следующий уровень";
+                  } else if (state == PAUSED) {
+                      title = "Пауза";
+                      line1 = "Уровень " + level + ", длина " + snake.size();
+                      line2 = "Коснись экрана — продолжить";
                   } else {
                       title = "Потеряна жизнь!";
                       line1 = "Осталось жизней: " + lives;
