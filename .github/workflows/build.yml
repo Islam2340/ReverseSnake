@@ -361,7 +361,6 @@ jobs:
               private boolean land = false;
               private int cols = 16, rows, cell, offX, offY;
               private float btnX, btnY, btnR;
-              private float upX, upY, dnX, dnY, turnR;
               private float pauseX, pauseY, pauseR;
               private float padX, padY, padR, padKx, padKy; // фиксированный джойстик (горизонтальный режим)
               private float joyR;
@@ -376,7 +375,7 @@ jobs:
               private float freezeLeft = 0;
               private float clock = 0;
               private long lastEnd = 0;
-              private int steerId = -1, boostId = -1, upId = -1, dnId = -1, padId = -1;
+              private int steerId = -1, boostId = -1, padId = -1;
               private boolean boosting = false;
               private int bombIdx = -1;
               private float bombFuse = 0;
@@ -455,10 +454,10 @@ jobs:
                       btnX = offX + cols * cell - btnR - cell * 0.3f;
                       float free = h - (offY + rows * cell);
                       btnY = offY + rows * cell + free / 2f;
-                      turnR = cell * 1.45f;
-                      upX = dnX = offX + turnR + cell * 0.3f;
-                      upY = btnY - turnR - cell * 0.2f;
-                      dnY = btnY + turnR + cell * 0.2f;
+                      // слева внизу — видимый джойстик
+                      padR = cell * 2.5f;
+                      padX = offX + padR + cell * 0.3f;
+                      padY = btnY;
                       pauseX = w / 2f;
                       pauseY = btnY;
                       pauseR = cell * 1.2f;
@@ -469,26 +468,22 @@ jobs:
                       cols = Math.max(12, (int) ((w - cell * 10.8f) / cell));
                       offX = (w - cols * cell) / 2;
                       float colW = offX; // ширина свободной колонки слева и справа
-                      // слева — видимый джойстик
+                      // слева внизу, у самого края — видимый джойстик
                       padR = Math.min(cell * 2.3f, colW * 0.44f);
                       padX = colW / 2f;
-                      padY = h * 0.55f;
-                      // справа — пауза, повороты, ускорение
+                      padY = h - padR - cell * 0.6f;
+                      // справа — пауза и ускорение
                       float rx = w - colW / 2f;
                       pauseR = cell * 1.0f;
                       pauseX = rx;
                       pauseY = cell * 2.3f;
-                      turnR = Math.min(cell * 1.2f, colW * 0.21f);
-                      upX = rx - turnR * 1.2f;
-                      dnX = rx + turnR * 1.2f;
-                      upY = dnY = h * 0.46f;
                       btnR = Math.min(cell * 1.7f, colW * 0.4f);
                       btnX = rx;
                       btnY = h - cell * 2.7f;
                   }
                   joyR = cell * 2.2f;
                   layoutMenu(w, h);
-                  steerId = boostId = upId = dnId = padId = -1;
+                  steerId = boostId = padId = -1;
                   boosting = false;
                   padKx = padKy = 0;
                   startLevel();
@@ -523,7 +518,7 @@ jobs:
                   if (visibility != VISIBLE) {
                       handler.removeCallbacks(loop);
                       if (state == PLAY) pauseGame();
-                      boosting = false; boostId = -1; steerId = -1; upId = -1; dnId = -1; padId = -1;
+                      boosting = false; boostId = -1; steerId = -1; padId = -1;
                   }
               }
 
@@ -764,7 +759,7 @@ jobs:
                   state = PAUSED;
                   lastEnd = System.currentTimeMillis();
                   handler.removeCallbacks(loop);
-                  boosting = false; boostId = -1; steerId = -1; upId = -1; dnId = -1; padId = -1;
+                  boosting = false; boostId = -1; steerId = -1; padId = -1;
                   padKx = padKy = 0;
                   invalidate();
               }
@@ -795,13 +790,6 @@ jobs:
                   if (ndx == -r[0] && ndy == -r[1]) return;
                   if (dirQueue.size() >= 2) return;
                   dirQueue.add(new int[]{ndx, ndy});
-              }
-
-              private void turn(boolean clockwise) {
-                  int[] r = lastDir();
-                  int ndx = clockwise ? -r[1] : r[1];
-                  int ndy = clockwise ? r[0] : -r[0];
-                  setDir(ndx, ndy);
               }
 
               private boolean inCircle(float x, float y, float cx, float cy, float radius) {
@@ -881,13 +869,7 @@ jobs:
                           } else if (inCircle(x, y, btnX, btnY, btnR)) {
                               boostId = id;
                               boosting = true;
-                          } else if (inCircle(x, y, upX, upY, turnR)) {
-                              upId = id;
-                              if (wasPlaying) turn(false);  // верхняя = против часовой
-                          } else if (inCircle(x, y, dnX, dnY, turnR)) {
-                              dnId = id;
-                              if (wasPlaying) turn(true);   // нижняя = по часовой
-                          } else if (land && padId == -1 && inCircle(x, y, padX, padY, padR)) {
+                          } else if (padId == -1 && inCircle(x, y, padX, padY, padR)) {
                               padId = id;
                               if (wasPlaying) updatePad(x, y);
                           } else if (steerId == -1) {
@@ -915,13 +897,11 @@ jobs:
                       case MotionEvent.ACTION_POINTER_UP:
                           if (id == boostId) { boostId = -1; boosting = false; }
                           if (id == steerId) steerId = -1;
-                          if (id == upId) upId = -1;
-                          if (id == dnId) dnId = -1;
                           if (id == padId) { padId = -1; padKx = padKy = 0; }
                           invalidate();
                           break;
                       case MotionEvent.ACTION_CANCEL:
-                          boostId = -1; boosting = false; steerId = -1; upId = -1; dnId = -1; padId = -1;
+                          boostId = -1; boosting = false; steerId = -1; padId = -1;
                           padKx = padKy = 0;
                           invalidate();
                           break;
@@ -1018,7 +998,7 @@ jobs:
                       c.drawCircle(joyX, joyY, cell * 0.75f, paint);
                   }
 
-                  if (land) drawPad(c);
+                  drawPad(c);
                   drawControls(c);
 
                   if (toast != null && System.currentTimeMillis() < toastUntil) {
@@ -1192,25 +1172,9 @@ jobs:
                   c.drawRoundRect(rect, bw * 0.3f, bw * 0.3f, paint);
                   rect.set(pauseX + bw * 0.6f, pauseY - bh, pauseX + bw * 2f, pauseY + bh);
                   c.drawRoundRect(rect, bw * 0.3f, bw * 0.3f, paint);
-
-                  drawTurnBtn(c, upX, upY, upId != -1, true);
-                  drawTurnBtn(c, dnX, dnY, dnId != -1, false);
               }
 
-              private void drawTurnBtn(Canvas c, float x, float y, boolean pressed, boolean up) {
-                  drawBtn(c, x, y, turnR, pressed ? th.onTurnBg : th.btnBg, pressed ? th.onStroke : th.btnStroke);
-                  paint.setColor(pressed ? th.onIcon : th.iconTurn);
-                  float s = turnR * 0.42f;
-                  float d = up ? -1f : 1f;
-                  path.reset();
-                  path.moveTo(x - s, y - d * s * 0.6f);
-                  path.lineTo(x + s, y - d * s * 0.6f);
-                  path.lineTo(x, y + d * s * 0.8f);
-                  path.close();
-                  c.drawPath(path, paint);
-              }
-
-              /** Видимый джойстик в горизонтальном режиме. */
+              /** Видимый джойстик (слева внизу) в обоих режимах. */
               private void drawPad(Canvas c) {
                   paint.setStyle(Paint.Style.FILL);
                   paint.setColor(th.joyFill);
@@ -1272,8 +1236,8 @@ jobs:
                       lines = new String[]{
                               "Ешь яблоки — змейка становится короче.",
                               "Но она сама растёт! Цель — длина 2.",
-                              land ? "Джойстик слева или палец по полю." : "Веди пальцем по полю — как джойстик.",
-                              "Повороты, ускорение и пауза — кнопками.",
+                              "Джойстик внизу слева или палец по полю.",
+                              "Ускорение и пауза — кнопками.",
                               "Большое яблоко 2×2: сразу −5.",
                               "Голубой кристалл: стоп-рост на время.",
                               "Бомба: считай таймер, глотай вовремя.",
