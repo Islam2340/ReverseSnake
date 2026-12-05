@@ -515,8 +515,8 @@ jobs:
               private static final float BOMB_FUSE = 20f;
               private static final int START_LIVES = 3;
               private static final int APPLES_PER_LIFE = 20;
-              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_TAP = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5;
-              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "Тап", "Свайпы", "Умный тап"};
+              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_SPLIT = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5;
+              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "4 кнопки", "Свайпы", "Умный тап"};
 
               // ---------- стили оформления ----------
 
@@ -629,6 +629,9 @@ jobs:
               private float menuCtrlY, menuWallsY;
               private int ctrl = CTRL_PAD;                 // выбранный способ управления
               private float tlX, tlY, tlR, trX, trY, trR;  // кнопки «поворот влево / вправо»
+              private float spR;                           // раздельные 4 кнопки: 0-вверх, 1-вправо, 2-вниз, 3-влево
+              private final float[] spX = new float[4], spY = new float[4];
+              private final int[] spId = {-1, -1, -1, -1};
               private int leftId = -1, rightId = -1, dpadSector = -1;
               private long lastSwipeMs = 0;
               private float menuCx, menuColX, menuStyleY, menuOrientY, menuTitleY, menuHelpY;
@@ -677,6 +680,14 @@ jobs:
                   } catch (Exception ignored) {
                   }
                   versionName = v == null ? "" : v;
+              }
+
+              private void resetTouches() {
+                  steerId = boostId = padId = leftId = rightId = -1;
+                  for (int k = 0; k < 4; k++) spId[k] = -1;
+                  boosting = false;
+                  dpadSector = -1;
+                  padKx = padKy = 0;
               }
 
               private float baseDelay() {
@@ -730,9 +741,7 @@ jobs:
                   dashEffect = new DashPathEffect(new float[]{cell * 0.45f, cell * 0.35f}, 0);
                   layoutControls(w, h);
                   layoutMenu(w, h);
-                  steerId = boostId = padId = leftId = rightId = -1;
-                  boosting = false;
-                  padKx = padKy = 0;
+                  resetTouches();
                   startLevel();
               }
 
@@ -753,6 +762,19 @@ jobs:
                           tlY = trY = cy;
                           btnR = cell * 1.5f; btnX = w / 2f; btnY = cy + cell * 1.2f;
                           pauseR = cell * 0.9f; pauseY = cy - cell * 1.9f;
+                      } else if (ctrl == CTRL_SPLIT) {
+                          spR = cell * 1.45f;
+                          // слева: влево (3) и вправо (1)
+                          spX[3] = offX + spR + cell * 0.2f;
+                          spX[1] = spX[3] + spR * 2f + cell * 0.35f;
+                          spY[3] = spY[1] = cy;
+                          // справа: вверх (0) и вниз (2)
+                          spX[0] = spX[2] = offX + cols * cell - spR - cell * 0.6f;
+                          spY[0] = cy - spR - cell * 0.2f;
+                          spY[2] = cy + spR + cell * 0.2f;
+                          // по центру: пауза сверху, ускорение снизу
+                          pauseR = cell * 0.9f; pauseX = w / 2f; pauseY = cy - cell * 1.8f;
+                          btnR = cell * 1.4f; btnX = w / 2f; btnY = cy + cell * 1.15f;
                       }
                   } else {
                       float colW = offX;
@@ -768,6 +790,20 @@ jobs:
                           tlY = trY = h - tlR - cell * 0.5f;
                           btnR = Math.min(cell * 1.4f, colW * 0.35f);
                           btnY = cell * 9.2f;
+                      } else if (ctrl == CTRL_SPLIT) {
+                          spR = Math.min(cell * 1.3f, colW * 0.23f);
+                          // слева: влево (3) и вправо (1)
+                          spX[3] = colW / 2f - spR - cell * 0.15f;
+                          spX[1] = colW / 2f + spR + cell * 0.15f;
+                          spY[3] = spY[1] = h - spR - cell * 1.2f;
+                          // справа: вверх (0) и вниз (2)
+                          spX[0] = spX[2] = rx;
+                          spY[2] = h - spR - cell * 0.4f;
+                          spY[0] = spY[2] - spR * 2f - cell * 0.3f;
+                          // пауза справа сверху, ускорение слева над влево/вправо
+                          pauseR = cell * 0.9f; pauseX = rx; pauseY = cell * 1.8f;
+                          btnR = Math.min(cell * 1.3f, colW * 0.32f);
+                          btnX = colW / 2f; btnY = cell * 7.2f;
                       }
                   }
               }
@@ -825,7 +861,7 @@ jobs:
                   if (visibility != VISIBLE) {
                       handler.removeCallbacks(loop);
                       if (state == PLAY) pauseGame();
-                      boosting = false; boostId = -1; steerId = -1; padId = -1; leftId = -1; rightId = -1; dpadSector = -1;
+                      resetTouches();
                   }
               }
 
@@ -863,9 +899,7 @@ jobs:
               private void setCtrl(int i) {
                   ctrl = i;
                   prefs.edit().putInt("ctrl", i).apply();
-                  steerId = boostId = padId = leftId = rightId = -1;
-                  boosting = false; dpadSector = -1;
-                  padKx = padKy = 0;
+                  resetTouches();
                   layoutControls(getWidth(), getHeight());
               }
 
@@ -1107,8 +1141,7 @@ jobs:
                   state = PAUSED;
                   lastEnd = System.currentTimeMillis();
                   handler.removeCallbacks(loop);
-                  boosting = false; boostId = -1; steerId = -1; padId = -1; leftId = -1; rightId = -1; dpadSector = -1;
-                  padKx = padKy = 0;
+                  resetTouches();
                   invalidate();
               }
 
@@ -1291,9 +1324,15 @@ jobs:
                           } else if (ctrl == CTRL_TURNS && rightId == -1 && inCircle(x, y, trX, trY, trR)) {
                               rightId = id;
                               if (wasPlaying) turnRel(true);
-                          } else if (ctrl == CTRL_TAP) {
-                              // касание левой половины экрана — поворот влево, правой — вправо
-                              if (wasPlaying && !startedNow) turnRel(x >= getWidth() / 2f);
+                          } else if (ctrl == CTRL_SPLIT) {
+                              int[][] dirs = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+                              for (int k = 0; k < 4; k++) {
+                                  if (spId[k] == -1 && inCircle(x, y, spX[k], spY[k], spR)) {
+                                      spId[k] = id;
+                                      if (wasPlaying) setDir(dirs[k][0], dirs[k][1]);
+                                      break;
+                                  }
+                              }
                           } else if (ctrl == CTRL_SMART_TAP) {
                               if (wasPlaying && !startedNow) handleSmartTap(x, y);
                           } else if ((ctrl == CTRL_PAD || ctrl == CTRL_SWIPE) && steerId == -1) {
@@ -1331,11 +1370,11 @@ jobs:
                           if (id == padId) { padId = -1; padKx = padKy = 0; dpadSector = -1; }
                           if (id == leftId) leftId = -1;
                           if (id == rightId) rightId = -1;
+                          for (int k = 0; k < 4; k++) if (id == spId[k]) spId[k] = -1;
                           invalidate();
                           break;
                       case MotionEvent.ACTION_CANCEL:
-                          boostId = -1; boosting = false; steerId = -1; padId = -1; leftId = -1; rightId = -1;
-                          padKx = padKy = 0; dpadSector = -1;
+                          resetTouches();
                           invalidate();
                           break;
                   }
@@ -1701,8 +1740,8 @@ jobs:
                   } else if (ctrl == CTRL_TURNS) {
                       drawTurnBig(c, tlX, tlY, tlR, leftId != -1, false);
                       drawTurnBig(c, trX, trY, trR, rightId != -1, true);
-                  } else if (ctrl == CTRL_TAP) {
-                      drawTapHints(c);
+                  } else if (ctrl == CTRL_SPLIT) {
+                      drawSplit(c);
                   }
               }
 
@@ -1730,17 +1769,20 @@ jobs:
                   }
               }
 
+              private void drawSplit(Canvas c) {
+                  float[][] dirs = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+                  for (int k = 0; k < 4; k++) {
+                      boolean pr = spId[k] != -1;
+                      drawBtn(c, spX[k], spY[k], spR, pr ? th.onTurnBg : th.btnBg, pr ? th.onStroke : th.btnStroke);
+                      paint.setColor(pr ? th.onIcon : th.iconTurn);
+                      drawArrow(c, spX[k], spY[k], dirs[k][0], dirs[k][1], spR * 0.55f);
+                  }
+              }
+
               private void drawTurnBig(Canvas c, float x, float y, float r, boolean pressed, boolean right) {
                   drawBtn(c, x, y, r, pressed ? th.onTurnBg : th.btnBg, pressed ? th.onStroke : th.btnStroke);
                   paint.setColor(pressed ? th.onIcon : th.iconTurn);
                   drawArrow(c, x, y, right ? 1f : -1f, 0f, r * 0.5f);
-              }
-
-              private void drawTapHints(Canvas c) {
-                  paint.setColor(th.joyStroke);
-                  float cy = offY + rows * cell / 2f;
-                  drawArrow(c, offX + cell * 1.3f, cy, -1f, 0f, cell * 0.9f);
-                  drawArrow(c, offX + cols * cell - cell * 1.3f, cy, 1f, 0f, cell * 0.9f);
               }
 
               // ---------- экраны поверх игры ----------
