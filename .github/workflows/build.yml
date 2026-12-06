@@ -513,6 +513,7 @@ jobs:
               private static final int BONUS_LIFE = 70;
               private static final int FREEZE_TICKS = 50;
               private static final float BOMB_FUSE = 20f;
+              private static final long BITE_DURATION_MS = 5000L;
               private static final int START_LIVES = 3;
               private static final int APPLES_PER_LIFE = 20;
               private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_SPLIT = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5, CTRL_DIAG = 6;
@@ -604,7 +605,7 @@ jobs:
               private final RectF rect = new RectF();
               private final Path path = new Path();
               private final ArrayList<int[]> snake = new ArrayList<>(); // [0] — голова
-              // яблоко: {x, y, тип (0 — обычное, 1 — большое 2x2, 2 — кристалл, 3 — бомба), время появления*100}
+              // яблоко: {x, y, тип (0 — обычное, 1 — большое 2x2, 2 — кристалл, 3 — бомба, 4 — зубы), время появления*100}
               private final ArrayList<int[]> foods = new ArrayList<>();
               private final ArrayDeque<int[]> dirQueue = new ArrayDeque<>();
               private final SharedPreferences prefs;
@@ -640,6 +641,8 @@ jobs:
               private int level = 1, score = 0, best = 0, ticks = 0;
               private int lives = START_LIVES;
               private float freezeLeft = 0;
+              private long biteUntil = 0;
+              private long bitePausedLeft = 0;
               private float clock = 0;
               private long lastEnd = 0;
               private int steerId = -1, boostId = -1, padId = -1;
@@ -688,6 +691,11 @@ jobs:
                   boosting = false;
                   dpadSector = -1;
                   padKx = padKy = 0;
+              }
+
+              private long biteLeftMs() {
+                  if (state == PAUSED) return bitePausedLeft;
+                  return Math.max(0L, biteUntil - System.currentTimeMillis());
               }
 
               private float baseDelay() {
@@ -967,6 +975,8 @@ jobs:
                   ticks = 0;
                   clock = 0;
                   freezeLeft = 0;
+                  biteUntil = 0;
+                  bitePausedLeft = 0;
                   bombIdx = -1;
                   waiting = false;
                   refillFoods();
@@ -976,6 +986,10 @@ jobs:
 
               private void begin(boolean wait) {
                   if (wait) waiting = true; // новая попытка: змейка ждёт первого касания
+                  if (bitePausedLeft > 0) {
+                      biteUntil = System.currentTimeMillis() + bitePausedLeft;
+                      bitePausedLeft = 0;
+                  }
                   state = PLAY;
                   handler.removeCallbacks(loop);
                   handler.postDelayed(loop, tickDelay());
@@ -1066,28 +1080,46 @@ jobs:
                           boomUntil = System.currentTimeMillis() + 600;
                           foods.remove(i);
                           sound.play(themeIdx, SoundEngine.EXPLODE);
-                      } else if ((f[2] == 1 && age(f) > BIG_LIFE) || (f[2] == 2 && age(f) > BONUS_LIFE)) {
+                      } else if ((f[2] == 1 && age(f) > BIG_LIFE)
+                              || ((f[2] == 2 || f[2] == 4) && age(f) > BONUS_LIFE)) {
                           foods.remove(i);
                       }
                   }
                   if (!hasType(1) && rnd.nextFloat() < dt / 60f) spawnBig();
                   if (!hasType(2) && rnd.nextFloat() < dt / 90f) spawnSingle(2);
                   if (level >= 2 && bombIdx < 0 && !hasType(3) && rnd.nextFloat() < dt / 110f) spawnSingle(3);
+                  if (level >= 5 && biteLeftMs() == 0 && !hasType(4) && rnd.nextFloat() < dt / 120f) spawnSingle(4);
 
                   int fi = foodAt(nx, ny);
                   int type = fi >= 0 ? foods.get(fi)[2] : -1;
                   boolean eat = type == 0 || type == 1;
                   boolean bonus = type == 2;
                   boolean bomb = type == 3;
+                  boolean teeth = type == 4;
                   boolean big = type == 1;
                   boolean due = (int) (clock / growEvery()) > (int) (prevClock / growEvery());
                   boolean grow = !eat && freezeLeft <= 0 && due;
                   if (freezeLeft > 0) freezeLeft = Math.max(0, freezeLeft - dt);
 
                   int occupied = snake.size() - (grow ? 0 : 1);
+                  int hitIdx = -1;
                   for (int i = 0; i < occupied; i++) {
                       int[] s = snake.get(i);
-                      if (s[0] == nx && s[1] == ny) { crash(); return; }
+                      if (s[0] == nx && s[1] == ny) { hitIdx = i; break; }
+                  }
+                  if (hitIdx >= 0) {
+                      if (biteLeftMs() > 0 && hitIdx > 0) {
+                          // зубы активны: откусываем хвост с места укуса
+                          while (snake.size() > hitIdx) snake.remove(snake.size() - 1);
+                          if (bombIdx >= snake.size()) bombIdx = -1;
+                          performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                          sound.play(themeIdx, SoundEngine.BIG_APPLE);
+                          showToast("ХРУМ!");
+                          if (snake.size() <= GOAL_LENGTH) { levelDone(); return; }
+                      } else {
+                          crash();
+                          return;
+                      }
                   }
 
                   snake.add(0, new int[]{nx, ny});
@@ -1132,6 +1164,12 @@ jobs:
                       showToast("Бомба проглочена!");
                       sound.play(themeIdx, SoundEngine.BOMB_EAT);
                       performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                  } else if (teeth) {
+                      foods.remove(fi);
+                      biteUntil = System.currentTimeMillis() + BITE_DURATION_MS;
+                      showToast("Зубы! 5 сек.");
+                      sound.play(themeIdx, SoundEngine.CRYSTAL);
+                      performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                   }
               }
 
@@ -1168,6 +1206,7 @@ jobs:
               }
 
               private void pauseGame() {
+                  bitePausedLeft = Math.max(0L, biteUntil - System.currentTimeMillis());
                   state = PAUSED;
                   lastEnd = System.currentTimeMillis();
                   handler.removeCallbacks(loop);
@@ -1467,6 +1506,25 @@ jobs:
                       c.drawRoundRect(rect, cell * th.segRad, cell * th.segRad, paint);
                   }
 
+                  // клыки на голове, пока активны зубы
+                  if (biteLeftMs() > 0 && !snake.isEmpty()) {
+                      int[] h = snake.get(0);
+                      float hcx = offX + (h[0] + 0.5f) * cell, hcy = offY + (h[1] + 0.5f) * cell;
+                      paint.setStyle(Paint.Style.FILL);
+                      paint.setColor(0xFFFFFFFF);
+                      float px = -dy, py = dx; // перпендикуляр к направлению
+                      for (int side : new int[]{-1, 1}) {
+                          float bx = hcx + dx * cell * 0.35f + px * side * cell * 0.22f;
+                          float by = hcy + dy * cell * 0.35f + py * side * cell * 0.22f;
+                          path.reset();
+                          path.moveTo(bx + dx * cell * 0.28f, by + dy * cell * 0.28f);
+                          path.lineTo(bx + px * side * cell * 0.12f, by + py * side * cell * 0.12f);
+                          path.lineTo(bx - px * side * cell * 0.12f, by - py * side * cell * 0.12f);
+                          path.close();
+                          c.drawPath(path, paint);
+                      }
+                  }
+
                   // проглоченная бомба
                   if (bombIdx >= 0 && bombIdx < n) {
                       int[] bs = snake.get(bombIdx);
@@ -1547,6 +1605,23 @@ jobs:
 
               private void drawFoods(Canvas c) {
                   for (int[] f : foods) {
+                      if (f[2] == 4) {
+                          if (BONUS_LIFE - age(f) < 20 && blinkOff()) continue;
+                          float tx = offX + (f[0] + 0.5f) * cell, ty = offY + (f[1] + 0.5f) * cell;
+                          paint.setStyle(Paint.Style.FILL);
+                          paint.setColor(th.hollowApple ? th.apple : 0xFFFFFFFF);
+                          // два острых клыка
+                          for (int side : new int[]{-1, 1}) {
+                              float cx = tx + side * cell * 0.2f;
+                              path.reset();
+                              path.moveTo(cx - cell * 0.16f, ty - cell * 0.3f);
+                              path.lineTo(cx + cell * 0.16f, ty - cell * 0.3f);
+                              path.lineTo(cx, ty + cell * 0.35f);
+                              path.close();
+                              c.drawPath(path, paint);
+                          }
+                          continue;
+                      }
                       if (f[2] == 3) {
                           float secs = Math.max(0f, BOMB_FUSE - age(f)) * baseDelay() / 1000f;
                           float mx = offX + (f[0] + 0.5f) * cell, my = offY + (f[1] + 0.5f) * cell;
@@ -1609,6 +1684,8 @@ jobs:
 
               private void drawHud(Canvas c, int n) {
                   float right = offX + cols * cell;
+                  float midX = offX + cols * cell / 2f;
+                  long biteMs = biteLeftMs();
                   paint.setStyle(Paint.Style.FILL);
                   if (land) {
                       // горизонтально: уровень и яблоки — слева, рекорд и жизни — справа, поле на всю высоту
@@ -1629,11 +1706,17 @@ jobs:
                       c.drawText(best + " ст.", rx, cell * 5.8f, paint);
                       float cnt = lives > 5 ? 2.5f : lives;
                       drawLives(c, rx + cnt * cell * 0.5f, cell * 7.0f);
+                      float ty = offY + cell * 0.9f;
+                      paint.setTextAlign(Paint.Align.CENTER);
+                      paint.setTextSize(cell * 0.7f);
                       if (freezeLeft > 0) {
                           paint.setColor(th.crystal);
-                          paint.setTextAlign(Paint.Align.CENTER);
-                          paint.setTextSize(cell * 0.7f);
-                          c.drawText("Заморозка: " + (int) Math.ceil(freezeLeft), offX + cols * cell / 2f, offY + cell * 0.9f, paint);
+                          c.drawText("Заморозка: " + (int) Math.ceil(freezeLeft), midX, ty, paint);
+                          ty += cell * 0.9f;
+                      }
+                      if (biteMs > 0) {
+                          paint.setColor(th.toast);
+                          c.drawText("Зубы: " + fmtSecs(biteMs / 1000f) + "с", midX, ty, paint);
                       }
                       return;
                   }
@@ -1648,10 +1731,16 @@ jobs:
                   c.drawText("Рекорд: " + best + " ст.", right, cell * 1.2f, paint);
                   drawLives(c, right, cell * 1.85f);
 
+                  float ty = offY + cell * 0.9f;
+                  paint.setTextAlign(Paint.Align.CENTER);
                   if (freezeLeft > 0) {
                       paint.setColor(th.crystal);
-                      paint.setTextAlign(Paint.Align.CENTER);
-                      c.drawText("Заморозка: " + (int) Math.ceil(freezeLeft), offX + cols * cell / 2f, offY + cell * 0.9f, paint);
+                      c.drawText("Заморозка: " + (int) Math.ceil(freezeLeft), midX, ty, paint);
+                      ty += cell * 0.9f;
+                  }
+                  if (biteMs > 0) {
+                      paint.setColor(th.toast);
+                      c.drawText("Зубы: " + fmtSecs(biteMs / 1000f) + "с", midX, ty, paint);
                   }
               }
 
@@ -1849,11 +1938,10 @@ jobs:
                       lines = new String[]{
                               "Ешь яблоки — змейка становится короче.",
                               "Но она сама растёт! Цель — длина 2.",
-                              "Способ управления выбери в меню.",
-                              "Ускорение и пауза — кнопками.",
                               "Большое яблоко 2×2: сразу −5.",
                               "Голубой кристалл: стоп-рост на время.",
-                              "Бомба: считай таймер, глотай вовремя.",
+                              "Бомба (с 2 ур.): считай таймер, глотай вовремя.",
+                              "Зубы (с 5 ур.): 5 сек. — можно прокусить себя.",
                               "3 жизни, +1 жизнь за каждые 20 яблок."};
                   } else {
                       lines = new String[]{
