@@ -516,8 +516,8 @@ jobs:
               private static final long BITE_DURATION_MS = 5000L;
               private static final int START_LIVES = 3;
               private static final int APPLES_PER_LIFE = 20;
-              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_SPLIT = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5, CTRL_DIAG = 6, CTRL_WHEEL = 7;
-              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "4 кнопки", "Свайпы", "Умный тап", "Л↓ / П↑", "Крутилка"};
+              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_SPLIT = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5, CTRL_TARGET = 6, CTRL_WHEEL = 7;
+              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "4 кнопки", "Свайпы", "Умный тап", "К точке", "Крутилка"};
 
               // ---------- стили оформления ----------
 
@@ -619,8 +619,9 @@ jobs:
               private float btnX, btnY, btnR;
               private float pauseX, pauseY, pauseR;
               private float padAx, padAy; // точка, где палец коснулся джойстика — отсюда считается отклонение
-              private float padX, padY, padR, padKx, padKy; // фиксированный джойстик / крутилка
+              private float padX, padY, padR, padKx, padKy; // фиксированный джойстик / крутилка / крестовина
               private float wheelAngle = 0f, wheelLastA = 0f, wheelAccum = 0f;
+              private int targetX = -1, targetY = -1; // цель для режима «К точке»
               private float joyR;
               private final RectF[] styleR = {new RectF(), new RectF(), new RectF()};
               private final RectF[] wallsR = {new RectF(), new RectF()};
@@ -768,7 +769,13 @@ jobs:
                       btnY = cy;
                       pauseR = cell * 1.2f; pauseX = w / 2f; pauseY = cy;
                       padR = cell * 2.5f; padX = offX + padR + cell * 0.3f; padY = cy;
-                      if (ctrl == CTRL_TURNS) {
+                      if (ctrl == CTRL_DPAD) {
+                          padR = cell * 3.0f;
+                          padX = offX + padR + cell * 0.1f;
+                          padY = cy;
+                          pauseR = cell * 1.05f;
+                          pauseX = w / 2f + cell * 0.8f;
+                      } else if (ctrl == CTRL_TURNS) {
                           tlR = trR = cell * 2.3f;
                           tlX = offX + tlR + cell * 0.3f;
                           trX = offX + cols * cell - trR - cell * 0.3f;
@@ -788,19 +795,6 @@ jobs:
                           // по центру: пауза сверху, ускорение снизу
                           pauseR = cell * 0.9f; pauseX = w / 2f; pauseY = cy - cell * 1.8f;
                           btnR = cell * 1.4f; btnX = w / 2f; btnY = cy + cell * 1.15f;
-                      } else if (ctrl == CTRL_DIAG) {
-                          spR = cell * 1.45f;
-                          // слева: влево (3) и вниз (2)
-                          spX[3] = offX + spR + cell * 0.2f;
-                          spX[2] = spX[3] + spR * 2f + cell * 0.25f;
-                          spY[3] = spY[2] = cy;
-                          // справа: вверх (0) и вправо (1)
-                          spX[1] = offX + cols * cell - spR - cell * 0.2f;
-                          spX[0] = spX[1] - spR * 2f - cell * 0.25f;
-                          spY[0] = spY[1] = cy;
-                          // по центру: пауза сверху, ускорение снизу
-                          pauseR = cell * 0.9f; pauseX = w / 2f; pauseY = cy - cell * 1.8f;
-                          btnR = cell * 1.35f; btnX = w / 2f; btnY = cy + cell * 1.25f;
                       }
                   } else {
                       float colW = offX;
@@ -810,7 +804,11 @@ jobs:
                       padY = h - padR - cell * 0.6f;
                       pauseR = cell * 1.0f; pauseX = rx; pauseY = cell * 2.3f;
                       btnR = Math.min(cell * 1.7f, colW * 0.4f); btnX = rx; btnY = h - cell * 2.7f;
-                      if (ctrl == CTRL_TURNS) {
+                      if (ctrl == CTRL_DPAD) {
+                          padR = Math.min(cell * 2.8f, colW * 0.48f);
+                          padX = colW / 2f;
+                          padY = h - padR - cell * 0.35f;
+                      } else if (ctrl == CTRL_TURNS) {
                           tlR = trR = Math.min(cell * 1.9f, colW * 0.42f);
                           tlX = padX; trX = rx;
                           tlY = trY = h - tlR - cell * 0.5f;
@@ -827,20 +825,6 @@ jobs:
                           spY[2] = h - spR - cell * 0.4f;
                           spY[0] = spY[2] - spR * 2f - cell * 0.3f;
                           // пауза справа сверху, ускорение слева над влево/вправо
-                          pauseR = cell * 0.9f; pauseX = rx; pauseY = cell * 1.8f;
-                          btnR = Math.min(cell * 1.3f, colW * 0.32f);
-                          btnX = colW / 2f; btnY = cell * 7.2f;
-                      } else if (ctrl == CTRL_DIAG) {
-                          spR = Math.min(cell * 1.3f, colW * 0.23f);
-                          // слева: влево (3) и вниз (2)
-                          spX[3] = colW / 2f - spR - cell * 0.15f;
-                          spX[2] = colW / 2f + spR + cell * 0.15f;
-                          spY[3] = spY[2] = h - spR - cell * 1.2f;
-                          // справа: вверх (0) и вправо (1)
-                          spX[0] = rx - spR - cell * 0.15f;
-                          spX[1] = rx + spR + cell * 0.15f;
-                          spY[0] = spY[1] = h - spR - cell * 1.2f;
-                          // пауза справа сверху, ускорение слева над влево/вниз
                           pauseR = cell * 0.9f; pauseX = rx; pauseY = cell * 1.8f;
                           btnR = Math.min(cell * 1.3f, colW * 0.32f);
                           btnX = colW / 2f; btnY = cell * 7.2f;
@@ -942,6 +926,7 @@ jobs:
               private void setCtrl(int i) {
                   ctrl = i;
                   prefs.edit().putInt("ctrl", i).apply();
+                  targetX = targetY = -1;
                   resetTouches();
                   layoutControls(getWidth(), getHeight());
               }
@@ -983,6 +968,7 @@ jobs:
                   biteUntil = 0;
                   bitePausedLeft = 0;
                   bombIdx = -1;
+                  targetX = targetY = -1;
                   waiting = false;
                   refillFoods();
                   state = READY;
@@ -1056,10 +1042,57 @@ jobs:
                   return -1;
               }
 
+              // ---------- автонаведение к точке ----------
+
+              private void steerToTarget() {
+                  if (snake.isEmpty() || targetX < 0) return;
+                  int[] head = snake.get(0);
+                  if (head[0] == targetX && head[1] == targetY) {
+                      targetX = targetY = -1;
+                      return;
+                  }
+                  int[][] cands = {{dx, dy}, {-dy, dx}, {dy, -dx}};
+                  int bestDx = dx, bestDy = dy;
+                  int bestScore = Integer.MAX_VALUE;
+                  boolean canBite = biteLeftMs() > 0;
+                  for (int[] c : cands) {
+                      int cx = head[0] + c[0], cy = head[1] + c[1];
+                      if (walls) {
+                          if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) continue;
+                      } else {
+                          cx = (cx + cols) % cols;
+                          cy = (cy + rows) % rows;
+                      }
+                      boolean hitBody = false;
+                      if (!canBite) {
+                          for (int i = 0; i < snake.size() - 1; i++) {
+                              int[] s = snake.get(i);
+                              if (s[0] == cx && s[1] == cy) { hitBody = true; break; }
+                          }
+                      }
+                      int distX = Math.abs(cx - targetX);
+                      int distY = Math.abs(cy - targetY);
+                      if (!walls) {
+                          distX = Math.min(distX, cols - distX);
+                          distY = Math.min(distY, rows - distY);
+                      }
+                      int sc = distX + distY + (hitBody ? 10000 : 0);
+                      if (sc < bestScore) {
+                          bestScore = sc;
+                          bestDx = c[0];
+                          bestDy = c[1];
+                      }
+                  }
+                  dx = bestDx;
+                  dy = bestDy;
+              }
+
               // ---------- ход игры ----------
 
               private void step() {
-                  if (!dirQueue.isEmpty()) {
+                  if (ctrl == CTRL_TARGET && targetX >= 0) {
+                      steerToTarget();
+                  } else if (!dirQueue.isEmpty()) {
                       int[] d = dirQueue.poll();
                       dx = d[0]; dy = d[1];
                   }
@@ -1071,6 +1104,10 @@ jobs:
                   } else {
                       nx = (nx + cols) % cols;
                       ny = (ny + rows) % rows;
+                  }
+
+                  if (nx == targetX && ny == targetY) {
+                      targetX = targetY = -1;
                   }
 
                   ticks++;
@@ -1349,7 +1386,7 @@ jobs:
               /** Крестовина: сектор под пальцем (0 — вверх, 1 — вправо, 2 — вниз, 3 — влево). */
               private void handleDpad(float x, float y) {
                   float mx = x - padX, my = y - padY;
-                  if (Math.sqrt(mx * mx + my * my) < padR * 0.2f) return;
+                  if (Math.sqrt(mx * mx + my * my) < padR * 0.12f) return;
                   int sec = Math.abs(mx) > Math.abs(my) ? (mx > 0 ? 1 : 3) : (my > 0 ? 2 : 0);
                   if (sec == dpadSector) return;
                   dpadSector = sec;
@@ -1417,7 +1454,7 @@ jobs:
                               padId = id;
                               wheelLastA = (float) Math.atan2(y - padY, x - padX);
                               wheelAccum = 0f;
-                          } else if (ctrl == CTRL_DPAD && padId == -1 && inCircle(x, y, padX, padY, padR)) {
+                          } else if (ctrl == CTRL_DPAD && padId == -1 && inCircle(x, y, padX, padY, padR * 1.15f)) {
                               padId = id;
                               dpadSector = -1;
                               if (wasPlaying) handleDpad(x, y);
@@ -1427,7 +1464,7 @@ jobs:
                           } else if (ctrl == CTRL_TURNS && rightId == -1 && inCircle(x, y, trX, trY, trR)) {
                               rightId = id;
                               if (wasPlaying) turnRel(true);
-                          } else if (ctrl == CTRL_SPLIT || ctrl == CTRL_DIAG) {
+                          } else if (ctrl == CTRL_SPLIT) {
                               int[][] dirs = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
                               for (int k = 0; k < 4; k++) {
                                   if (spId[k] == -1 && inCircle(x, y, spX[k], spY[k], spR)) {
@@ -1435,6 +1472,13 @@ jobs:
                                       if (wasPlaying) setDir(dirs[k][0], dirs[k][1]);
                                       break;
                                   }
+                              }
+                          } else if (ctrl == CTRL_TARGET) {
+                              if (wasPlaying) {
+                                  int tx = (int) Math.floor((x - offX) / cell);
+                                  int ty = (int) Math.floor((y - offY) / cell);
+                                  targetX = Math.max(0, Math.min(cols - 1, tx));
+                                  targetY = Math.max(0, Math.min(rows - 1, ty));
                               }
                           } else if (ctrl == CTRL_SMART_TAP) {
                               if (wasPlaying && !startedNow) handleSmartTap(x, y);
@@ -1522,6 +1566,17 @@ jobs:
                   c.drawRoundRect(rect, cell * th.fieldRad, cell * th.fieldRad, paint);
                   paint.setPathEffect(null);
                   paint.setStyle(Paint.Style.FILL);
+
+                  // метка цели для режима «К точке»
+                  if (state == PLAY && ctrl == CTRL_TARGET && targetX >= 0) {
+                      float tcx = offX + (targetX + 0.5f) * cell;
+                      float tcy = offY + (targetY + 0.5f) * cell;
+                      paint.setStyle(Paint.Style.STROKE);
+                      paint.setStrokeWidth(cell * 0.09f);
+                      paint.setColor(th.accent);
+                      c.drawCircle(tcx, tcy, cell * 0.45f, paint);
+                      paint.setStyle(Paint.Style.FILL);
+                  }
 
                   drawFoods(c);
 
@@ -1942,7 +1997,7 @@ jobs:
                   } else if (ctrl == CTRL_TURNS) {
                       drawTurnBig(c, tlX, tlY, tlR, leftId != -1, false);
                       drawTurnBig(c, trX, trY, trR, rightId != -1, true);
-                  } else if (ctrl == CTRL_SPLIT || ctrl == CTRL_DIAG) {
+                  } else if (ctrl == CTRL_SPLIT) {
                       drawSplit(c);
                   }
               }
@@ -1960,7 +2015,7 @@ jobs:
               }
 
               private void drawDpad(Canvas c) {
-                  float rb = padR * 0.4f, off = padR * 0.62f;
+                  float rb = padR * 0.44f, off = padR * 0.60f;
                   float[][] dirs = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
                   for (int k = 0; k < 4; k++) {
                       float bx = padX + dirs[k][0] * off, by = padY + dirs[k][1] * off;
