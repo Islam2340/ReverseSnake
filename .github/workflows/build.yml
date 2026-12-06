@@ -516,8 +516,8 @@ jobs:
               private static final long BITE_DURATION_MS = 5000L;
               private static final int START_LIVES = 3;
               private static final int APPLES_PER_LIFE = 20;
-              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_SPLIT = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5, CTRL_DIAG = 6;
-              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "4 кнопки", "Свайпы", "Умный тап", "Л↓ / П↑"};
+              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_SPLIT = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5, CTRL_DIAG = 6, CTRL_WHEEL = 7;
+              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "4 кнопки", "Свайпы", "Умный тап", "Л↓ / П↑", "Крутилка"};
 
               // ---------- стили оформления ----------
 
@@ -619,14 +619,18 @@ jobs:
               private float btnX, btnY, btnR;
               private float pauseX, pauseY, pauseR;
               private float padAx, padAy; // точка, где палец коснулся джойстика — отсюда считается отклонение
-              private float padX, padY, padR, padKx, padKy; // фиксированный джойстик
+              private float padX, padY, padR, padKx, padKy; // фиксированный джойстик / крутилка
+              private float wheelAngle = 0f, wheelLastA = 0f, wheelAccum = 0f;
               private float joyR;
               private final RectF[] styleR = {new RectF(), new RectF(), new RectF()};
               private final RectF[] wallsR = {new RectF(), new RectF()};
               private final RectF soundR = new RectF();
               private final RectF[] orientR = {new RectF(), new RectF()};
               private final RectF playR = new RectF();
-              private final RectF[] ctrlR = {new RectF(), new RectF(), new RectF(), new RectF(), new RectF(), new RectF(), new RectF()};
+              private final RectF[] ctrlR = {
+                      new RectF(), new RectF(), new RectF(), new RectF(),
+                      new RectF(), new RectF(), new RectF(), new RectF()
+              };
               private float menuCtrlY, menuWallsY;
               private int ctrl = CTRL_PAD;                 // выбранный способ управления
               private float tlX, tlY, tlR, trX, trY, trR;  // кнопки «поворот влево / вправо»
@@ -674,7 +678,7 @@ jobs:
                   best = prefs.getInt("bestStages", 0);
                   themeIdx = Math.max(0, Math.min(themes.length - 1, prefs.getInt("theme", 0)));
                   th = themes[themeIdx];
-                  ctrl = Math.max(0, Math.min(CTRL_DIAG, prefs.getInt("ctrl", CTRL_PAD)));
+                  ctrl = Math.max(0, Math.min(CTRL_WHEEL, prefs.getInt("ctrl", CTRL_PAD)));
                   walls = prefs.getBoolean("walls", true);
                   sound.setEnabled(prefs.getBoolean("sound", true));
                   String v = "";
@@ -691,6 +695,7 @@ jobs:
                   boosting = false;
                   dpadSector = -1;
                   padKx = padKy = 0;
+                  wheelAccum = 0f;
               }
 
               private long biteLeftMs() {
@@ -877,10 +882,10 @@ jobs:
                   float sw4 = (colW - 3 * gap) / 4f;
                   for (int i = 0; i < 3; i++) {
                       styleR[i].set(colX + i * (sw + gap), sy, colX + i * (sw + gap) + sw, sy + bh);
-                      ctrlR[4 + i].set(colX + i * (sw + gap), cy2, colX + i * (sw + gap) + sw, cy2 + bh);
                   }
                   for (int i = 0; i < 4; i++) {
                       ctrlR[i].set(colX + i * (sw4 + gap), cy1, colX + i * (sw4 + gap) + sw4, cy1 + bh);
+                      ctrlR[4 + i].set(colX + i * (sw4 + gap), cy2, colX + i * (sw4 + gap) + sw4, cy2 + bh);
                   }
                   // Границы (2 чипа) + Звук (1 чип) в одну строку
                   wallsR[0].set(colX, wy, colX + sw, wy + bh);
@@ -1294,6 +1299,31 @@ jobs:
                   steer(mx, my, padR * 0.4f);
               }
 
+              /** Крутилка: каждые 90° вращения дают поворот на 90° в ту же сторону. */
+              private void updateWheel(float x, float y) {
+                  float mx = x - padX, my = y - padY;
+                  if (Math.sqrt(mx * mx + my * my) < padR * 0.2f) return;
+                  float a = (float) Math.atan2(my, mx);
+                  float delta = a - wheelLastA;
+                  while (delta > Math.PI) delta -= (float) (2.0 * Math.PI);
+                  while (delta < -Math.PI) delta += (float) (2.0 * Math.PI);
+                  wheelLastA = a;
+                  wheelAngle += delta;
+                  wheelAccum += delta;
+                  if (Math.abs(delta) > 0.05f) waiting = false;
+                  float stepRad = (float) (Math.PI / 2.0);
+                  while (wheelAccum >= stepRad) {
+                      turnRel(true);
+                      wheelAccum -= stepRad;
+                      performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                  }
+                  while (wheelAccum <= -stepRad) {
+                      turnRel(false);
+                      wheelAccum += stepRad;
+                      performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                  }
+              }
+
               /** Поворот относительно текущего направления: по часовой или против. */
               private void turnRel(boolean clockwise) {
                   int[] r = lastDir();
@@ -1383,6 +1413,10 @@ jobs:
                               padId = id;
                               padAx = x; padAy = y;      // касание само ничего не поворачивает
                               padKx = padKy = 0;
+                          } else if (ctrl == CTRL_WHEEL && padId == -1 && inCircle(x, y, padX, padY, padR)) {
+                              padId = id;
+                              wheelLastA = (float) Math.atan2(y - padY, x - padX);
+                              wheelAccum = 0f;
                           } else if (ctrl == CTRL_DPAD && padId == -1 && inCircle(x, y, padX, padY, padR)) {
                               padId = id;
                               dpadSector = -1;
@@ -1426,6 +1460,7 @@ jobs:
                                   int i = e.findPointerIndex(padId);
                                   if (i >= 0) {
                                       if (ctrl == CTRL_DPAD) handleDpad(e.getX(i), e.getY(i));
+                                      else if (ctrl == CTRL_WHEEL) updateWheel(e.getX(i), e.getY(i));
                                       else updatePad(e.getX(i), e.getY(i));
                                   }
                               }
@@ -1436,7 +1471,7 @@ jobs:
                       case MotionEvent.ACTION_POINTER_UP:
                           if (id == boostId) { boostId = -1; boosting = false; }
                           if (id == steerId) steerId = -1;
-                          if (id == padId) { padId = -1; padKx = padKy = 0; dpadSector = -1; }
+                          if (id == padId) { padId = -1; padKx = padKy = 0; dpadSector = -1; wheelAccum = 0f; }
                           if (id == leftId) leftId = -1;
                           if (id == rightId) rightId = -1;
                           for (int k = 0; k < 4; k++) if (id == spId[k]) spId[k] = -1;
@@ -1851,9 +1886,57 @@ jobs:
                   c.drawCircle(padX + padKx, padY + padKy, padR * 0.38f, paint);
               }
 
+              /** Крутилка (слева внизу): вращение на 90° = поворот змейки на 90°. */
+              private void drawWheel(Canvas c) {
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setColor(th.joyFill);
+                  c.drawCircle(padX, padY, padR, paint);
+                  paint.setStyle(Paint.Style.STROKE);
+                  paint.setStrokeWidth(cell * 0.1f);
+                  paint.setColor(padId != -1 ? th.accent : th.joyStroke);
+                  c.drawCircle(padX, padY, padR, paint);
+
+                  // 4 неподвижные риски по 90°
+                  paint.setStrokeWidth(cell * 0.08f);
+                  paint.setColor(th.joyStroke);
+                  for (int k = 0; k < 4; k++) {
+                      double ang = k * Math.PI / 2.0;
+                      float cos = (float) Math.cos(ang), sin = (float) Math.sin(ang);
+                      c.drawLine(padX + cos * padR * 0.86f, padY + sin * padR * 0.86f,
+                              padX + cos * padR, padY + sin * padR, paint);
+                  }
+
+                  // вращающийся диск с насечками
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setColor(th.joyStroke);
+                  for (int k = 0; k < 8; k++) {
+                      double ang = wheelAngle + k * Math.PI / 4.0;
+                      float dxk = (float) Math.cos(ang) * padR * 0.65f;
+                      float dyk = (float) Math.sin(ang) * padR * 0.65f;
+                      c.drawCircle(padX + dxk, padY + dyk, padR * 0.07f, paint);
+                  }
+
+                  // главный индикатор-ручка
+                  paint.setColor(th.joyKnob);
+                  float ix = padX + (float) Math.cos(wheelAngle) * padR * 0.65f;
+                  float iy = padY + (float) Math.sin(wheelAngle) * padR * 0.65f;
+                  c.drawCircle(ix, iy, padR * 0.22f, paint);
+
+                  // центр крутилки
+                  paint.setColor(th.btnBg);
+                  c.drawCircle(padX, padY, padR * 0.22f, paint);
+                  paint.setStyle(Paint.Style.STROKE);
+                  paint.setStrokeWidth(cell * 0.07f);
+                  paint.setColor(th.joyStroke);
+                  c.drawCircle(padX, padY, padR * 0.22f, paint);
+                  paint.setStyle(Paint.Style.FILL);
+              }
+
               private void drawScheme(Canvas c) {
                   if (ctrl == CTRL_PAD) {
                       drawPad(c);
+                  } else if (ctrl == CTRL_WHEEL) {
+                      drawWheel(c);
                   } else if (ctrl == CTRL_DPAD) {
                       drawDpad(c);
                   } else if (ctrl == CTRL_TURNS) {
@@ -1966,7 +2049,7 @@ jobs:
                   paint.setTextSize(cell * 0.55f);
                   drawLineAt(c, "Управление", th.muted, menuColX, menuCtrlY - cell * 0.25f);
                   for (int i = 0; i < CTRL_NAMES.length; i++) {
-                      drawChip(c, ctrlR[i], CTRL_NAMES[i], i == ctrl, i < 4 ? ts4 : ts);
+                      drawChip(c, ctrlR[i], CTRL_NAMES[i], i == ctrl, ts4);
                   }
 
                   paint.setTextAlign(Paint.Align.LEFT);
