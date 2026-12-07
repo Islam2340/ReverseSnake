@@ -1156,7 +1156,7 @@ jobs:
               private final RectF dlActionR = new RectF();
               private final RectF dlHideR = new RectF();
 
-              // Предупреждение перед стартом стадии с новой механикой
+              // Разовое предупреждение перед стартом стадии с новой механикой
               private boolean stageIntroActive = false;
               private int introLevel = 0;
               private String introTitle = "";
@@ -1330,38 +1330,49 @@ jobs:
                   });
               }
 
-              private void prepareStageIntroIfNeeded(int targetLevel) {
-                  if (targetLevel == introLevel) {
+              private boolean isIntroMilestone(int lvl) {
+                  return lvl == 2 || lvl == 5 || lvl == 10;
+              }
+
+              private boolean prepareStageIntroIfNeeded(int targetLevel) {
+                  if (!isIntroMilestone(targetLevel)) {
                       stageIntroActive = false;
-                      return;
+                      return false;
                   }
+                  if (prefs.getBoolean("introSeen_" + targetLevel, false)) {
+                      stageIntroActive = false;
+                      return false;
+                  }
+                  introLevel = targetLevel;
                   if (targetLevel == 2) {
-                      introLevel = 2;
                       introTitle = "Стадия 2: Бомбы!";
                       introLines = new String[]{
                               "На поле появляются бомбы с таймером.",
                               "Проглотишь — таймер тикает внутри змейки.",
                               "Не дай ей взорваться, пока она у головы!"};
-                      stageIntroActive = true;
                   } else if (targetLevel == 5) {
-                      introLevel = 5;
                       introTitle = "Стадия 5: Зубы!";
                       introLines = new String[]{
                               "Появляются клыки — дают 5 сек. укуса.",
                               "В это время можно прокусить свой хвост,",
                               "чтобы быстро укоротить змейку."};
-                      stageIntroActive = true;
-                  } else if (targetLevel == 10) {
-                      introLevel = 10;
+                  } else {
                       introTitle = "Стадия 10: Гнилые яблоки!";
                       introLines = new String[]{
                               "Осторожно: фиолетовое яблоко с «×» — ловушка.",
                               "Если съесть — змейка вырастет на +3!",
                               "Особенно опасно при зажатом ускорении."};
-                      stageIntroActive = true;
-                  } else {
-                      stageIntroActive = false;
                   }
+                  stageIntroActive = true;
+                  return true;
+              }
+
+              private void dismissStageIntro() {
+                  if (introLevel > 0) {
+                      prefs.edit().putBoolean("introSeen_" + introLevel, true).apply();
+                  }
+                  stageIntroActive = false;
+                  begin(true);
               }
 
               private void resetTouches() {
@@ -1600,7 +1611,6 @@ jobs:
                   topNickR.set(w / 2f - bw - gap, by, w / 2f - gap, by + bhh);
                   topCloseR.set(w / 2f + gap, by, w / 2f + bw + gap, by + bhh);
 
-                  // Нижняя панель скачивания обновления
                   float dlPad = Math.max(cell * 0.6f, w * 0.06f);
                   float dlH = cell * 2.5f;
                   float dlBot = h - cell * 0.45f;
@@ -1612,7 +1622,6 @@ jobs:
                   dlActionR.set(w - dlPad - btnW * 2f - gap, btnYPos, w - dlPad - btnW - gap, btnYPos + btnH);
                   dlBarR.set(dlPad, dlTop + cell * 1.42f, dlActionR.left - gap * 1.2f, dlTop + cell * 2.02f);
 
-                  // Карточка предупреждения перед новой стадией
                   float iw = Math.min(w - cell * 1.6f, cell * 14f);
                   float ih = cell * 6.4f;
                   float ix = (w - iw) / 2f;
@@ -2093,7 +2102,6 @@ jobs:
                   boolean resume = state == PAUSED;
                   if (state == OVER) {
                       level = 1; score = 0; lives = START_LIVES;
-                      introLevel = 0;
                       startLevel();
                   } else if (state == LEVEL_DONE) {
                       level++;
@@ -2102,8 +2110,7 @@ jobs:
                       startLevel();
                   }
                   if (!resume && state == READY) {
-                      prepareStageIntroIfNeeded(level);
-                      if (stageIntroActive) {
+                      if (prepareStageIntroIfNeeded(level)) {
                           invalidate();
                           return;
                       }
@@ -2208,8 +2215,7 @@ jobs:
                           float x = e.getX(idx), y = e.getY(idx);
                           if (stageIntroActive) {
                               if (introBtnR.contains(x, y)) {
-                                  stageIntroActive = false;
-                                  begin(true);
+                                  dismissStageIntro();
                                   invalidate();
                               }
                               break;
@@ -2560,7 +2566,6 @@ jobs:
                   paint.setTextSize(cell * 0.48f);
                   drawLineAt(c, dlText, th.text, dlBarR.left, dlBarR.top - cell * 0.25f);
 
-                  // Шкала прогресса
                   paint.setColor(th.btnBg);
                   c.drawRoundRect(dlBarR, dlBarR.height() * 0.4f, dlBarR.height() * 0.4f, paint);
                   if (dlPercent > 0) {
