@@ -103,6 +103,13 @@ jobs:
               }
           }
           EOF_FILE
+          mkdir -p $(dirname app/src/main/res/xml/file_paths.xml)
+          cat > app/src/main/res/xml/file_paths.xml <<'EOF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths xmlns:android="http://schemas.android.com/apk/res/android">
+              <cache-path name="updates" path="updates/" />
+          </paths>
+          EOF_FILE
           mkdir -p $(dirname app/src/main/AndroidManifest.xml)
           cat > app/src/main/AndroidManifest.xml <<'EOF_FILE'
           <?xml version="1.0" encoding="utf-8"?>
@@ -126,6 +133,16 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
+
+                  <provider
+                      android:name="androidx.core.content.FileProvider"
+                      android:authorities="${applicationId}.fileprovider"
+                      android:exported="false"
+                      android:grantUriPermissions="true">
+                      <meta-data
+                          android:name="android.support.FILE_PROVIDER_PATHS"
+                          android:resource="@xml/file_paths" />
+                  </provider>
               </application>
           </manifest>
           EOF_FILE
@@ -456,12 +473,9 @@ jobs:
           package com.example.reversesnake;
 
           import android.app.Activity;
-          import android.app.DownloadManager;
           import android.content.Context;
           import android.content.Intent;
-          import android.database.Cursor;
           import android.net.Uri;
-          import android.os.Environment;
           import android.os.Handler;
           import android.os.Looper;
 
@@ -469,6 +483,8 @@ jobs:
           import org.json.JSONObject;
 
           import java.io.BufferedReader;
+          import java.io.File;
+          import java.io.FileOutputStream;
           import java.io.InputStream;
           import java.io.InputStreamReader;
           import java.net.HttpURLConnection;
@@ -476,7 +492,8 @@ jobs:
           import java.nio.charset.StandardCharsets;
 
           /**
-           * Проверка и скачивание последнего APK из GitHub Releases через DownloadManager.
+           * Проверка и скачивание последнего APK из GitHub Releases во внутренний кэш
+           * с прямой установкой через собственный FileProvider приложения.
            */
           public class Updater {
 
@@ -503,11 +520,12 @@ jobs:
 
               public interface DownloadCallback {
                   void onProgress(int percent, String statusText);
-                  void onDone(Uri apkUri, String error);
+                  void onDone(File apkFile, String error);
               }
 
               private final Handler main = new Handler(Looper.getMainLooper());
-              private long activeDownloadId = -1L;
+              private volatile boolean cancelled = false;
+              private File lastDownloadedFile = null;
 
               public static int parseBuildNum(String verOrTag) {
                   if (verOrTag == null) return 0;
@@ -525,14 +543,13 @@ jobs:
                   }
               }
 
-              public void cancelDownload(Context ctx) {
-                  if (activeDownloadId != -1L && ctx != null) {
+              public void cancelDownload() {
+                  cancelled = true;
+                  if (lastDownloadedFile != null && lastDownloadedFile.exists()) {
                       try {
-                          DownloadManager dm = (DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE);
-                          if (dm != null) dm.remove(activeDownloadId);
+                          lastDownloadedFile.delete();
                       } catch (Throwable ignored) {
                       }
-                      activeDownloadId = -1L;
                   }
               }
 
@@ -604,110 +621,110 @@ jobs:
                       cb.onDone(null, "Ссылка на APK недоступна");
                       return;
                   }
-                  cancelDownload(context);
-                  final DownloadManager dm = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
-                  if (dm == null) {
-                      cb.onDone(null, "Загрузчик недоступен");
-                      return;
-                  }
-                  try {
-                      String fileName = "ReverseSnake-" + (info.tagName.isEmpty() ? "latest" : info.tagName) + ".apk";
-                      DownloadManager.Request req = new DownloadManager.Request(Uri.parse(info.apkUrl));
-                      req.setTitle("Обратная змейка " + info.tagName);
-                      req.setDescription("Скачивание обновления");
-                      req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                      req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
-                      req.setMimeType("application/vnd.android.package-archive");
+                  cancelled = false;
+                  cb.onProgress(3, "Подключение к серверу...");
 
-                      activeDownloadId = dm.enqueue(req);
-                      cb.onProgress(2, "Запуск загрузки...");
+                  new Thread(new Runnable() {
+                      @Override
+                      public void run() {
+                          HttpURLConnection conn = null;
+                          File outFile = null;
+                          try {
+                              File dir = new File(context.getCacheDir(), "updates");
+                              if (!dir.exists() && !dir.mkdirs()) {
+                                  throw new Exception("Нет доступа к кэшу");
+                              }
+                              outFile = new File(dir, "ReverseSnake-update.apk");
+                              lastDownloadedFile = outFile;
 
-                      new Thread(new Runnable() {
-                          @Override
-                          public void run() {
-                              while (activeDownloadId != -1L) {
-                                  DownloadManager.Query q = new DownloadManager.Query().setFilterById(activeDownloadId);
-                                  int status = -1;
-                                  int pct = -1;
-                                  Uri localUri = null;
-                                  try (Cursor c = dm.query(q)) {
-                                      if (c != null && c.moveToFirst()) {
-                                          status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
-                                          long bytesSoFar = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
-                                          long bytesTotal = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
-                                          if (bytesTotal > 0) {
-                                              pct = (int) Math.min(100L, (bytesSoFar * 100L) / bytesTotal);
-                                          }
-                                          String uriStr = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI));
-                                          if (uriStr != null) localUri = Uri.parse(uriStr);
+                              URL url = new URL(info.apkUrl);
+                              conn = (HttpURLConnection) url.openConnection();
+                              conn.setInstanceFollowRedirects(true);
+                              conn.setConnectTimeout(10000);
+                              conn.setReadTimeout(25000);
+                              conn.setRequestProperty("User-Agent", "ReverseSnake-App");
+
+                              int total = conn.getContentLength();
+                              long downloaded = 0;
+                              long lastUiMs = 0;
+                              byte[] buf = new byte[8192];
+
+                              try (InputStream is = conn.getInputStream();
+                                   FileOutputStream fos = new FileOutputStream(outFile)) {
+                                  int n;
+                                  while ((n = is.read(buf)) != -1) {
+                                      if (cancelled) {
+                                          fos.close();
+                                          outFile.delete();
+                                          return;
                                       }
+                                      fos.write(buf, 0, n);
+                                      downloaded += n;
+                                      long now = System.currentTimeMillis();
+                                      if (now - lastUiMs > 120) {
+                                          lastUiMs = now;
+                                          final int pct = total > 0
+                                                  ? (int) Math.min(99L, (downloaded * 100L) / total)
+                                                  : -1;
+                                          final String st = pct >= 0
+                                                  ? "Скачивание: " + pct + "%"
+                                                  : "Скачано: " + (downloaded / 1024) + " КБ";
+                                          main.post(new Runnable() {
+                                              @Override
+                                              public void run() {
+                                                  if (!cancelled) cb.onProgress(pct, st);
+                                              }
+                                          });
+                                      }
+                                  }
+                                  fos.flush();
+                              }
+
+                              if (cancelled) return;
+                              final File doneFile = outFile;
+                              main.post(new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      if (!cancelled) {
+                                          cb.onProgress(100, "Запуск установки...");
+                                          cb.onDone(doneFile, null);
+                                      }
+                                  }
+                              });
+                          } catch (Throwable e) {
+                              if (outFile != null && outFile.exists()) {
+                                  try {
+                                      outFile.delete();
                                   } catch (Throwable ignored) {
                                   }
-
-                                  if (status == DownloadManager.STATUS_SUCCESSFUL) {
-                                      final Uri doneUri = localUri != null ? localUri : dm.getUriForDownloadedFile(activeDownloadId);
-                                      activeDownloadId = -1L;
-                                      main.post(new Runnable() {
-                                          @Override
-                                          public void run() {
-                                              cb.onProgress(100, "Скачано! Нажмите для установки");
-                                              cb.onDone(doneUri, null);
-                                          }
-                                      });
-                                      return;
-                                  } else if (status == DownloadManager.STATUS_FAILED) {
-                                      activeDownloadId = -1L;
-                                      main.post(new Runnable() {
-                                          @Override
-                                          public void run() {
-                                              cb.onDone(null, "Ошибка скачивания APK");
-                                          }
-                                      });
-                                      return;
-                                  } else if (status < 0) {
-                                      return;
-                                  }
-
-                                  final int curPct = pct;
-                                  final String stText = pct >= 0
-                                          ? "Скачивание обновления: " + pct + "%"
-                                          : "Скачивание обновления...";
-                                  main.post(new Runnable() {
-                                      @Override
-                                      public void run() {
-                                          cb.onProgress(curPct, stText);
-                                      }
-                                  });
-
-                                  try {
-                                      Thread.sleep(220);
-                                  } catch (InterruptedException ignored) {
-                                      return;
-                                  }
                               }
+                              if (cancelled) return;
+                              main.post(new Runnable() {
+                                  @Override
+                                  public void run() {
+                                      cb.onDone(null, "Ошибка скачивания");
+                                  }
+                              });
+                          } finally {
+                              if (conn != null) conn.disconnect();
                           }
-                      }).start();
-                  } catch (Throwable e) {
-                      cb.onDone(null, "Не удалось запустить загрузку");
-                  }
+                      }
+                  }).start();
               }
 
-              public void installApk(Context ctx, Uri apkUri) {
-                  if (ctx == null || apkUri == null) return;
-                  Intent intent = new Intent(Intent.ACTION_VIEW);
-                  intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-                  intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                  if (!(ctx instanceof Activity)) {
-                      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                  }
+              public void installApk(Context ctx, File apkFile) {
+                  if (ctx == null || apkFile == null || !apkFile.exists()) return;
                   try {
+                      String authority = ctx.getPackageName() + ".fileprovider";
+                      Uri contentUri = androidx.core.content.FileProvider.getUriForFile(ctx, authority, apkFile);
+                      Intent intent = new Intent(Intent.ACTION_VIEW);
+                      intent.setDataAndType(contentUri, "application/vnd.android.package-archive");
+                      intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                      if (!(ctx instanceof Activity)) {
+                          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      }
                       ctx.startActivity(intent);
                   } catch (Throwable ignored) {
-                      try {
-                          ctx.startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)
-                                  .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                      } catch (Throwable ignored2) {
-                      }
                   }
               }
 
@@ -985,7 +1002,6 @@ jobs:
           import android.graphics.Path;
           import android.graphics.RectF;
           import android.graphics.Typeface;
-          import android.net.Uri;
           import android.os.Handler;
           import android.os.Looper;
           import android.text.InputFilter;
@@ -995,6 +1011,7 @@ jobs:
           import android.view.View;
           import android.widget.EditText;
 
+          import java.io.File;
           import java.util.ArrayDeque;
           import java.util.ArrayList;
           import java.util.List;
@@ -1151,7 +1168,7 @@ jobs:
               private boolean dlDownloading = false;
               private int dlPercent = -1;
               private String dlText = "";
-              private Uri dlReadyUri = null;
+              private File dlReadyFile = null;
               private final RectF dlBarR = new RectF();
               private final RectF dlActionR = new RectF();
               private final RectF dlHideR = new RectF();
@@ -1275,7 +1292,7 @@ jobs:
 
               private void onUpdateButtonClicked() {
                   dlVisible = true;
-                  dlReadyUri = null;
+                  dlReadyFile = null;
                   dlPercent = -1;
                   dlText = "Проверка обновления...";
                   invalidate();
@@ -1300,7 +1317,7 @@ jobs:
 
               private void beginApkDownload(Updater.ReleaseInfo info) {
                   dlDownloading = true;
-                  dlReadyUri = null;
+                  dlReadyFile = null;
                   dlPercent = 0;
                   dlText = "Скачивание " + info.tagName + "...";
                   invalidate();
@@ -1314,18 +1331,18 @@ jobs:
                       }
 
                       @Override
-                      public void onDone(Uri apkUri, String error) {
+                      public void onDone(File apkFile, String error) {
                           dlDownloading = false;
-                          if (error != null || apkUri == null) {
+                          if (error != null || apkFile == null) {
                               dlText = error != null ? error : "Ошибка скачивания";
                               invalidate();
                               return;
                           }
-                          dlReadyUri = apkUri;
+                          dlReadyFile = apkFile;
                           dlPercent = 100;
                           dlText = "Готово! Нажмите «Установить»";
                           invalidate();
-                          updater.installApk(getContext(), apkUri);
+                          updater.installApk(getContext(), apkFile);
                       }
                   });
               }
@@ -1733,14 +1750,14 @@ jobs:
               private boolean handleDownloadBarTap(float x, float y) {
                   if (!dlVisible) return false;
                   if (dlHideR.contains(x, y)) {
-                      updater.cancelDownload(getContext());
+                      updater.cancelDownload();
                       dlDownloading = false;
                       dlVisible = false;
                       return true;
                   }
                   if (dlActionR.contains(x, y)) {
-                      if (dlReadyUri != null) {
-                          updater.installApk(getContext(), dlReadyUri);
+                      if (dlReadyFile != null && dlReadyFile.exists()) {
+                          updater.installApk(getContext(), dlReadyFile);
                       } else if (!dlDownloading && latestRelease != null) {
                           beginApkDownload(latestRelease);
                       }
@@ -2575,8 +2592,8 @@ jobs:
                       c.drawRoundRect(rect, dlBarR.height() * 0.4f, dlBarR.height() * 0.4f, paint);
                   }
 
-                  String actLabel = dlReadyUri != null ? "Установить" : (dlDownloading ? "Жди..." : "Скачать");
-                  drawChip(c, dlActionR, actLabel, dlReadyUri != null, cell * 0.42f);
+                  String actLabel = dlReadyFile != null ? "Установить" : (dlDownloading ? "Жди..." : "Скачать");
+                  drawChip(c, dlActionR, actLabel, dlReadyFile != null, cell * 0.42f);
                   drawChip(c, dlHideR, "Скрыть", false, cell * 0.42f);
               }
 
