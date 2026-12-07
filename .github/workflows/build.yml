@@ -456,7 +456,10 @@ jobs:
           package com.example.reversesnake;
 
           import android.app.Activity;
+          import android.app.DownloadManager;
+          import android.content.Context;
           import android.content.Intent;
+          import android.database.Cursor;
           import android.net.Uri;
           import android.os.Environment;
           import android.os.Handler;
@@ -466,8 +469,6 @@ jobs:
           import org.json.JSONObject;
 
           import java.io.BufferedReader;
-          import java.io.File;
-          import java.io.FileOutputStream;
           import java.io.InputStream;
           import java.io.InputStreamReader;
           import java.net.HttpURLConnection;
@@ -475,7 +476,7 @@ jobs:
           import java.nio.charset.StandardCharsets;
 
           /**
-           * Проверка и скачивание последнего APK из GitHub Releases.
+           * Проверка и скачивание последнего APK из GitHub Releases через DownloadManager.
            */
           public class Updater {
 
@@ -486,11 +487,13 @@ jobs:
                   public final String tagName;
                   public final int buildNum;
                   public final String apkUrl;
+                  public final String htmlUrl;
 
-                  public ReleaseInfo(String tagName, int buildNum, String apkUrl) {
+                  public ReleaseInfo(String tagName, int buildNum, String apkUrl, String htmlUrl) {
                       this.tagName = tagName;
                       this.buildNum = buildNum;
                       this.apkUrl = apkUrl;
+                      this.htmlUrl = htmlUrl;
                   }
               }
 
@@ -499,11 +502,12 @@ jobs:
               }
 
               public interface DownloadCallback {
-                  void onProgress(int percent);
-                  void onDone(File apkFile, String error);
+                  void onProgress(int percent, String statusText);
+                  void onDone(Uri apkUri, String error);
               }
 
               private final Handler main = new Handler(Looper.getMainLooper());
+              private long activeDownloadId = -1L;
 
               public static int parseBuildNum(String verOrTag) {
                   if (verOrTag == null) return 0;
@@ -521,6 +525,17 @@ jobs:
                   }
               }
 
+              public void cancelDownload(Context ctx) {
+                  if (activeDownloadId != -1L && ctx != null) {
+                      try {
+                          DownloadManager dm = (DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE);
+                          if (dm != null) dm.remove(activeDownloadId);
+                      } catch (Throwable ignored) {
+                      }
+                      activeDownloadId = -1L;
+                  }
+              }
+
               public void checkLatest(final String currentVersion, final CheckCallback cb) {
                   final int curBuild = parseBuildNum(currentVersion);
                   new Thread(new Runnable() {
@@ -531,8 +546,8 @@ jobs:
                               URL url = new URL("https://api.github.com/repos/" + OWNER + "/" + REPO + "/releases/latest");
                               conn = (HttpURLConnection) url.openConnection();
                               conn.setRequestMethod("GET");
-                              conn.setConnectTimeout(7000);
-                              conn.setReadTimeout(7000);
+                              conn.setConnectTimeout(8000);
+                              conn.setReadTimeout(8000);
                               conn.setRequestProperty("Accept", "application/vnd.github+json");
                               conn.setRequestProperty("User-Agent", "ReverseSnake-App");
 
@@ -555,6 +570,7 @@ jobs:
 
                               JSONObject json = new JSONObject(sb.toString());
                               String tag = json.optString("tag_name", "");
+                              String htmlUrl = json.optString("html_url", "https://github.com/" + OWNER + "/" + REPO + "/releases/latest");
                               int remoteBuild = parseBuildNum(tag);
                               String apkUrl = null;
                               JSONArray assets = json.optJSONArray("assets");
@@ -568,13 +584,12 @@ jobs:
                                       }
                                   }
                               }
+                              ReleaseInfo info = new ReleaseInfo(tag, remoteBuild, apkUrl, htmlUrl);
                               if (apkUrl == null || apkUrl.isEmpty()) {
-                                  postCheck(cb, null, false, "APK не найден в релизе");
+                                  postCheck(cb, info, remoteBuild > curBuild, "APK не найден в релизе");
                                   return;
                               }
-                              ReleaseInfo info = new ReleaseInfo(tag, remoteBuild, apkUrl);
-                              boolean newer = remoteBuild > curBuild;
-                              postCheck(cb, info, newer, null);
+                              postCheck(cb, info, remoteBuild > curBuild, null);
                           } catch (Throwable e) {
                               postCheck(cb, null, false, "Нет сети");
                           } finally {
@@ -584,73 +599,115 @@ jobs:
                   }).start();
               }
 
-              public void downloadApk(final Activity activity, final String apkUrl, final DownloadCallback cb) {
-                  new Thread(new Runnable() {
-                      @Override
-                      public void run() {
-                          HttpURLConnection conn = null;
-                          try {
-                              URL url = new URL(apkUrl);
-                              conn = (HttpURLConnection) url.openConnection();
-                              conn.setInstanceFollowRedirects(true);
-                              conn.setConnectTimeout(10000);
-                              conn.setReadTimeout(20000);
-                              conn.setRequestProperty("User-Agent", "ReverseSnake-App");
+              public void startDownload(final Context context, final ReleaseInfo info, final DownloadCallback cb) {
+                  if (info == null || info.apkUrl == null || info.apkUrl.isEmpty()) {
+                      cb.onDone(null, "Ссылка на APK недоступна");
+                      return;
+                  }
+                  cancelDownload(context);
+                  final DownloadManager dm = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
+                  if (dm == null) {
+                      cb.onDone(null, "Загрузчик недоступен");
+                      return;
+                  }
+                  try {
+                      String fileName = "ReverseSnake-" + (info.tagName.isEmpty() ? "latest" : info.tagName) + ".apk";
+                      DownloadManager.Request req = new DownloadManager.Request(Uri.parse(info.apkUrl));
+                      req.setTitle("Обратная змейка " + info.tagName);
+                      req.setDescription("Скачивание обновления");
+                      req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                      req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
+                      req.setMimeType("application/vnd.android.package-archive");
 
-                              int total = conn.getContentLength();
-                              File dir = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                              if (dir == null) dir = activity.getCacheDir();
-                              if (!dir.exists()) dir.mkdirs();
-                              final File outFile = new File(dir, "ReverseSnake-update.apk");
+                      activeDownloadId = dm.enqueue(req);
+                      cb.onProgress(2, "Запуск загрузки...");
 
-                              long downloaded = 0;
-                              byte[] buf = new byte[8192];
-                              try (InputStream is = conn.getInputStream();
-                                   FileOutputStream fos = new FileOutputStream(outFile)) {
-                                  int n;
-                                  while ((n = is.read(buf)) != -1) {
-                                      fos.write(buf, 0, n);
-                                      downloaded += n;
-                                      if (total > 0) {
-                                          final int pct = (int) Math.min(99L, (downloaded * 100L) / total);
-                                          main.post(new Runnable() {
-                                              @Override
-                                              public void run() {
-                                                  cb.onProgress(pct);
-                                              }
-                                          });
+                      new Thread(new Runnable() {
+                          @Override
+                          public void run() {
+                              while (activeDownloadId != -1L) {
+                                  DownloadManager.Query q = new DownloadManager.Query().setFilterById(activeDownloadId);
+                                  int status = -1;
+                                  int pct = -1;
+                                  Uri localUri = null;
+                                  try (Cursor c = dm.query(q)) {
+                                      if (c != null && c.moveToFirst()) {
+                                          status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                                          long bytesSoFar = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+                                          long bytesTotal = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+                                          if (bytesTotal > 0) {
+                                              pct = (int) Math.min(100L, (bytesSoFar * 100L) / bytesTotal);
+                                          }
+                                          String uriStr = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI));
+                                          if (uriStr != null) localUri = Uri.parse(uriStr);
                                       }
+                                  } catch (Throwable ignored) {
+                                  }
+
+                                  if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                                      final Uri doneUri = localUri != null ? localUri : dm.getUriForDownloadedFile(activeDownloadId);
+                                      activeDownloadId = -1L;
+                                      main.post(new Runnable() {
+                                          @Override
+                                          public void run() {
+                                              cb.onProgress(100, "Скачано! Нажмите для установки");
+                                              cb.onDone(doneUri, null);
+                                          }
+                                      });
+                                      return;
+                                  } else if (status == DownloadManager.STATUS_FAILED) {
+                                      activeDownloadId = -1L;
+                                      main.post(new Runnable() {
+                                          @Override
+                                          public void run() {
+                                              cb.onDone(null, "Ошибка скачивания APK");
+                                          }
+                                      });
+                                      return;
+                                  } else if (status < 0) {
+                                      return;
+                                  }
+
+                                  final int curPct = pct;
+                                  final String stText = pct >= 0
+                                          ? "Скачивание обновления: " + pct + "%"
+                                          : "Скачивание обновления...";
+                                  main.post(new Runnable() {
+                                      @Override
+                                      public void run() {
+                                          cb.onProgress(curPct, stText);
+                                      }
+                                  });
+
+                                  try {
+                                      Thread.sleep(220);
+                                  } catch (InterruptedException ignored) {
+                                      return;
                                   }
                               }
-                              main.post(new Runnable() {
-                                  @Override
-                                  public void run() {
-                                      cb.onProgress(100);
-                                      cb.onDone(outFile, null);
-                                  }
-                              });
-                          } catch (Throwable e) {
-                              main.post(new Runnable() {
-                                  @Override
-                                  public void run() {
-                                      cb.onDone(null, "Ошибка скачивания");
-                                  }
-                              });
-                          } finally {
-                              if (conn != null) conn.disconnect();
                           }
-                      }
-                  }).start();
+                      }).start();
+                  } catch (Throwable e) {
+                      cb.onDone(null, "Не удалось запустить загрузку");
+                  }
               }
 
-              public void installApk(Activity activity, File apkFile) {
-                  if (apkFile == null || !apkFile.exists()) return;
+              public void installApk(Context ctx, Uri apkUri) {
+                  if (ctx == null || apkUri == null) return;
                   Intent intent = new Intent(Intent.ACTION_VIEW);
-                  intent.setDataAndType(Uri.fromFile(apkFile), "application/vnd.android.package-archive");
-                  intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                  intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  if (!(ctx instanceof Activity)) {
+                      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  }
                   try {
-                      activity.startActivity(intent);
+                      ctx.startActivity(intent);
                   } catch (Throwable ignored) {
+                      try {
+                          ctx.startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)
+                                  .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                      } catch (Throwable ignored2) {
+                      }
                   }
               }
 
@@ -928,6 +985,7 @@ jobs:
           import android.graphics.Path;
           import android.graphics.RectF;
           import android.graphics.Typeface;
+          import android.net.Uri;
           import android.os.Handler;
           import android.os.Looper;
           import android.text.InputFilter;
@@ -937,7 +995,6 @@ jobs:
           import android.view.View;
           import android.widget.EditText;
 
-          import java.io.File;
           import java.util.ArrayDeque;
           import java.util.ArrayList;
           import java.util.List;
@@ -1089,6 +1146,23 @@ jobs:
               private final RectF topNickR = new RectF();
               private final RectF topCloseR = new RectF();
 
+              // Шкала скачивания внизу экрана
+              private boolean dlVisible = false;
+              private boolean dlDownloading = false;
+              private int dlPercent = -1;
+              private String dlText = "";
+              private Uri dlReadyUri = null;
+              private final RectF dlBarR = new RectF();
+              private final RectF dlActionR = new RectF();
+              private final RectF dlHideR = new RectF();
+
+              // Предупреждение перед стартом стадии с новой механикой
+              private boolean stageIntroActive = false;
+              private int introLevel = 0;
+              private String introTitle = "";
+              private String[] introLines = new String[0];
+              private final RectF introBtnR = new RectF();
+
               private boolean updateAvailable = false;
               private String updateStatus = "";
               private Updater.ReleaseInfo latestRelease = null;
@@ -1121,7 +1195,7 @@ jobs:
               private final float[] spX = new float[4], spY = new float[4];
               private final int[] spId = {-1, -1, -1, -1};
 
-              // Режим «2 дуги»: две крупные круглые кнопки друг над другом (верх — по часовой, низ — против)
+              // Режим «2 дуги»: две крупные круглые кнопки друг над другом
               private float arcTopX, arcTopY, arcBotX, arcBotY, arcR;
               private int arcTopId = -1, arcBotId = -1;
 
@@ -1199,64 +1273,95 @@ jobs:
                   });
               }
 
-              private void showUpdateDialog() {
-                  Context ctx = getContext();
-                  if (!(ctx instanceof Activity)) return;
-                  final Activity act = (Activity) ctx;
-                  if (latestRelease == null) {
-                      updateStatus = "Проверка...";
-                      invalidate();
-                      updater.checkLatest(versionName, new Updater.CheckCallback() {
-                          @Override
-                          public void onResult(Updater.ReleaseInfo info, boolean hasUpdate, String error) {
-                              latestRelease = info;
-                              updateAvailable = hasUpdate;
-                              updateStatus = error != null ? error : (hasUpdate ? "Доступно " + info.tagName : "Актуальная версия");
+              private void onUpdateButtonClicked() {
+                  dlVisible = true;
+                  dlReadyUri = null;
+                  dlPercent = -1;
+                  dlText = "Проверка обновления...";
+                  invalidate();
+
+                  updater.checkLatest(versionName, new Updater.CheckCallback() {
+                      @Override
+                      public void onResult(Updater.ReleaseInfo info, boolean hasUpdate, String error) {
+                          latestRelease = info;
+                          updateAvailable = hasUpdate;
+                          if (info == null || info.apkUrl == null || info.apkUrl.isEmpty()) {
+                              dlDownloading = false;
+                              dlText = error != null ? error : "APK не найден";
+                              updateStatus = dlText;
                               invalidate();
-                              if (info != null) {
-                                  showReleaseConfirm(act, info, hasUpdate);
-                              }
+                              return;
                           }
-                      });
-                      return;
-                  }
-                  showReleaseConfirm(act, latestRelease, updateAvailable);
+                          updateStatus = hasUpdate ? "Доступно " + info.tagName : "Актуальная версия";
+                          beginApkDownload(info);
+                      }
+                  });
               }
 
-              private void showReleaseConfirm(final Activity act, final Updater.ReleaseInfo info, boolean hasUpdate) {
-                  String msg = (hasUpdate ? "Найдено обновление " : "Последний релиз ")
-                          + info.tagName + " (текущая: " + versionName + ").\nСкачать и установить APK?";
-                  new AlertDialog.Builder(act)
-                          .setTitle("Обновление игры")
-                          .setMessage(msg)
-                          .setPositiveButton("Скачать", new DialogInterface.OnClickListener() {
-                              @Override
-                              public void onClick(DialogInterface d, int w) {
-                                  updateStatus = "Скачивание 0%...";
-                                  invalidate();
-                                  updater.downloadApk(act, info.apkUrl, new Updater.DownloadCallback() {
-                                      @Override
-                                      public void onProgress(int percent) {
-                                          updateStatus = "Скачивание " + percent + "%";
-                                          invalidate();
-                                      }
+              private void beginApkDownload(Updater.ReleaseInfo info) {
+                  dlDownloading = true;
+                  dlReadyUri = null;
+                  dlPercent = 0;
+                  dlText = "Скачивание " + info.tagName + "...";
+                  invalidate();
 
-                                      @Override
-                                      public void onDone(File apkFile, String error) {
-                                          if (error != null || apkFile == null) {
-                                              updateStatus = error != null ? error : "Ошибка";
-                                              invalidate();
-                                              return;
-                                          }
-                                          updateStatus = "Установка...";
-                                          invalidate();
-                                          updater.installApk(act, apkFile);
-                                      }
-                                  });
-                              }
-                          })
-                          .setNegativeButton("Закрыть", null)
-                          .show();
+                  updater.startDownload(getContext(), info, new Updater.DownloadCallback() {
+                      @Override
+                      public void onProgress(int percent, String statusText) {
+                          dlPercent = percent;
+                          dlText = statusText;
+                          invalidate();
+                      }
+
+                      @Override
+                      public void onDone(Uri apkUri, String error) {
+                          dlDownloading = false;
+                          if (error != null || apkUri == null) {
+                              dlText = error != null ? error : "Ошибка скачивания";
+                              invalidate();
+                              return;
+                          }
+                          dlReadyUri = apkUri;
+                          dlPercent = 100;
+                          dlText = "Готово! Нажмите «Установить»";
+                          invalidate();
+                          updater.installApk(getContext(), apkUri);
+                      }
+                  });
+              }
+
+              private void prepareStageIntroIfNeeded(int targetLevel) {
+                  if (targetLevel == introLevel) {
+                      stageIntroActive = false;
+                      return;
+                  }
+                  if (targetLevel == 2) {
+                      introLevel = 2;
+                      introTitle = "Стадия 2: Бомбы!";
+                      introLines = new String[]{
+                              "На поле появляются бомбы с таймером.",
+                              "Проглотишь — таймер тикает внутри змейки.",
+                              "Не дай ей взорваться, пока она у головы!"};
+                      stageIntroActive = true;
+                  } else if (targetLevel == 5) {
+                      introLevel = 5;
+                      introTitle = "Стадия 5: Зубы!";
+                      introLines = new String[]{
+                              "Появляются клыки — дают 5 сек. укуса.",
+                              "В это время можно прокусить свой хвост,",
+                              "чтобы быстро укоротить змейку."};
+                      stageIntroActive = true;
+                  } else if (targetLevel == 10) {
+                      introLevel = 10;
+                      introTitle = "Стадия 10: Гнилые яблоки!";
+                      introLines = new String[]{
+                              "Осторожно: фиолетовое яблоко с «×» — ловушка.",
+                              "Если съесть — змейка вырастет на +3!",
+                              "Особенно опасно при зажатом ускорении."};
+                      stageIntroActive = true;
+                  } else {
+                      stageIntroActive = false;
+                  }
               }
 
               private void resetTouches() {
@@ -1343,7 +1448,6 @@ jobs:
                       pauseR = cell * 1.2f; pauseX = w / 2f; pauseY = cy;
                       padR = cell * 2.5f; padX = offX + padR + cell * 0.3f; padY = cy;
 
-                      // Две большие круглые кнопки друг над другом слева
                       arcR = Math.min(cell * 1.75f, free * 0.24f);
                       float gapArc = cell * 0.35f;
                       float midY = offY + rows * cell + free * 0.52f;
@@ -1382,7 +1486,6 @@ jobs:
                       padX = colW / 2f;
                       padY = h - padR - cell * 0.6f;
 
-                      // Две большие кнопки друг над другом в левой колонке
                       arcR = Math.min(cell * 1.85f, colW * 0.38f);
                       float gapArc = cell * 0.45f;
                       float midY = h * 0.66f;
@@ -1496,6 +1599,25 @@ jobs:
                   float by = h - cell * 2.5f;
                   topNickR.set(w / 2f - bw - gap, by, w / 2f - gap, by + bhh);
                   topCloseR.set(w / 2f + gap, by, w / 2f + bw + gap, by + bhh);
+
+                  // Нижняя панель скачивания обновления
+                  float dlPad = Math.max(cell * 0.6f, w * 0.06f);
+                  float dlH = cell * 2.5f;
+                  float dlBot = h - cell * 0.45f;
+                  float dlTop = dlBot - dlH;
+                  float btnW = cell * 3.6f;
+                  float btnH = cell * 0.95f;
+                  float btnYPos = dlTop + cell * 1.25f;
+                  dlHideR.set(w - dlPad - btnW, btnYPos, w - dlPad, btnYPos + btnH);
+                  dlActionR.set(w - dlPad - btnW * 2f - gap, btnYPos, w - dlPad - btnW - gap, btnYPos + btnH);
+                  dlBarR.set(dlPad, dlTop + cell * 1.42f, dlActionR.left - gap * 1.2f, dlTop + cell * 2.02f);
+
+                  // Карточка предупреждения перед новой стадией
+                  float iw = Math.min(w - cell * 1.6f, cell * 14f);
+                  float ih = cell * 6.4f;
+                  float ix = (w - iw) / 2f;
+                  float iy = (h - ih) / 2f;
+                  introBtnR.set(ix + iw * 0.2f, iy + ih - cell * 1.55f, ix + iw * 0.8f, iy + ih - cell * 0.35f);
               }
 
               @Override
@@ -1599,7 +1721,27 @@ jobs:
                           .show();
               }
 
+              private boolean handleDownloadBarTap(float x, float y) {
+                  if (!dlVisible) return false;
+                  if (dlHideR.contains(x, y)) {
+                      updater.cancelDownload(getContext());
+                      dlDownloading = false;
+                      dlVisible = false;
+                      return true;
+                  }
+                  if (dlActionR.contains(x, y)) {
+                      if (dlReadyUri != null) {
+                          updater.installApk(getContext(), dlReadyUri);
+                      } else if (!dlDownloading && latestRelease != null) {
+                          beginApkDownload(latestRelease);
+                      }
+                      return true;
+                  }
+                  return dlBarR.contains(x, y) || (y >= dlBarR.top - cell * 1.4f);
+              }
+
               private boolean handleMenuTap(float x, float y) {
+                  if (handleDownloadBarTap(x, y)) return true;
                   if (showTop) {
                       if (topTabWallsR.contains(x, y)) { loadLeaderboard(true); return true; }
                       if (topTabThruR.contains(x, y)) { loadLeaderboard(false); return true; }
@@ -1625,7 +1767,7 @@ jobs:
                       }
                   }
                   if (topBtnR.contains(x, y)) { loadLeaderboard(walls); return true; }
-                  if (updBtnR.contains(x, y)) { showUpdateDialog(); return true; }
+                  if (updBtnR.contains(x, y)) { onUpdateButtonClicked(); return true; }
                   if (playR.contains(x, y)) { begin(state == READY); return true; }
                   return false;
               }
@@ -1951,12 +2093,20 @@ jobs:
                   boolean resume = state == PAUSED;
                   if (state == OVER) {
                       level = 1; score = 0; lives = START_LIVES;
+                      introLevel = 0;
                       startLevel();
                   } else if (state == LEVEL_DONE) {
                       level++;
                       startLevel();
                   } else if (state == LIFE_LOST) {
                       startLevel();
+                  }
+                  if (!resume && state == READY) {
+                      prepareStageIntroIfNeeded(level);
+                      if (stageIntroActive) {
+                          invalidate();
+                          return;
+                      }
                   }
                   begin(!resume);
               }
@@ -2056,12 +2206,21 @@ jobs:
                       case MotionEvent.ACTION_DOWN:
                       case MotionEvent.ACTION_POINTER_DOWN: {
                           float x = e.getX(idx), y = e.getY(idx);
+                          if (stageIntroActive) {
+                              if (introBtnR.contains(x, y)) {
+                                  stageIntroActive = false;
+                                  begin(true);
+                                  invalidate();
+                              }
+                              break;
+                          }
                           if (state == READY || state == PAUSED) {
                               if (handleMenuTap(x, y)) { invalidate(); break; }
                               if (state == READY) break;
                           }
                           boolean wasPlaying = state == PLAY;
                           tryStart();
+                          if (stageIntroActive) break;
                           boolean pauseHit = wasPlaying && inCircle(x, y, pauseX, pauseY, pauseR);
                           boolean startedNow = wasPlaying && waiting && !pauseHit;
                           if (startedNow) waiting = false;
@@ -2117,7 +2276,7 @@ jobs:
                           break;
                       }
                       case MotionEvent.ACTION_MOVE:
-                          if (state == PLAY) {
+                          if (state == PLAY && !stageIntroActive) {
                               if (steerId != -1) {
                                   int i = e.findPointerIndex(steerId);
                                   if (i >= 0) {
@@ -2216,7 +2375,7 @@ jobs:
                   drawFoods(c);
 
                   long nowMs = System.currentTimeMillis();
-                  float frac = (smooth && state == PLAY && !waiting && !prevSnake.isEmpty())
+                  float frac = (smooth && state == PLAY && !waiting && !stageIntroActive && !prevSnake.isEmpty())
                           ? Math.min(1f, (nowMs - lastStepMs) / (float) Math.max(1L, tickDelay()))
                           : 1f;
 
@@ -2297,7 +2456,7 @@ jobs:
 
                   drawHud(c, n);
 
-                  if (state == PLAY && (ctrl == CTRL_PAD || ctrl == CTRL_DPAD_JOY) && steerId != -1) {
+                  if (state == PLAY && !stageIntroActive && (ctrl == CTRL_PAD || ctrl == CTRL_DPAD_JOY) && steerId != -1) {
                       paint.setStyle(Paint.Style.FILL);
                       paint.setColor(th.joyFill);
                       c.drawCircle(joyAx, joyAy, joyR, paint);
@@ -2324,7 +2483,7 @@ jobs:
                       c.drawText(toast, offX + cols * cell / 2f, offY + rows * cell * 0.35f, paint);
                   }
 
-                  if (state == PLAY && waiting) {
+                  if (state == PLAY && waiting && !stageIntroActive) {
                       float pw = cols * cell * 0.8f, ph = cell * 1.5f;
                       float pcx = offX + cols * cell / 2f, pcy = offY + rows * cell * 0.27f;
                       rect.set(pcx - pw / 2f, pcy - ph / 2f, pcx + pw / 2f, pcy + ph / 2f);
@@ -2343,10 +2502,77 @@ jobs:
                   }
 
                   if (state != PLAY) drawOverlay(c);
+                  if (stageIntroActive) drawStageIntro(c);
+                  if (dlVisible && (state == READY || state == PAUSED) && !showTop && !stageIntroActive) {
+                      drawBottomDownloadBar(c);
+                  }
 
-                  if ((smooth && state == PLAY && !waiting) || !popups.isEmpty() || nowMs < boomUntil) {
+                  if ((smooth && state == PLAY && !waiting && !stageIntroActive) || !popups.isEmpty() || nowMs < boomUntil || dlDownloading) {
                       postInvalidateOnAnimation();
                   }
+              }
+
+              private void drawStageIntro(Canvas c) {
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setColor(th.dim);
+                  c.drawRect(0, 0, getWidth(), getHeight(), paint);
+
+                  float cx = getWidth() / 2f;
+                  float cy = getHeight() / 2f;
+                  float iw = Math.min(getWidth() - cell * 1.6f, cell * 14f);
+                  float ih = cell * 6.4f;
+                  rect.set(cx - iw / 2f, cy - ih / 2f, cx + iw / 2f, cy + ih / 2f);
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setColor(th.panel);
+                  c.drawRoundRect(rect, cell * 0.45f, cell * 0.45f, paint);
+                  paint.setStyle(Paint.Style.STROKE);
+                  paint.setStrokeWidth(cell * 0.1f);
+                  paint.setColor(th.accent);
+                  c.drawRoundRect(rect, cell * 0.45f, cell * 0.45f, paint);
+
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setTextAlign(Paint.Align.CENTER);
+                  paint.setTextSize(cell * 0.85f);
+                  drawLineAt(c, introTitle, th.accent, cx, rect.top + cell * 1.15f);
+
+                  paint.setTextSize(cell * 0.52f);
+                  for (int i = 0; i < introLines.length; i++) {
+                      drawLineAt(c, introLines[i], th.text, cx, rect.top + cell * (2.15f + i * 0.78f));
+                  }
+                  drawChip(c, introBtnR, "ПОНЯТНО", true, cell * 0.65f);
+              }
+
+              private void drawBottomDownloadBar(Canvas c) {
+                  float pad = Math.max(cell * 0.6f, getWidth() * 0.06f);
+                  float top = dlBarR.top - cell * 1.25f;
+                  float bot = getHeight() - cell * 0.25f;
+                  rect.set(pad * 0.6f, top, getWidth() - pad * 0.6f, bot);
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setColor(th.panel);
+                  c.drawRoundRect(rect, cell * 0.35f, cell * 0.35f, paint);
+                  paint.setStyle(Paint.Style.STROKE);
+                  paint.setStrokeWidth(cell * 0.08f);
+                  paint.setColor(th.accent);
+                  c.drawRoundRect(rect, cell * 0.35f, cell * 0.35f, paint);
+
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setTextAlign(Paint.Align.LEFT);
+                  paint.setTextSize(cell * 0.48f);
+                  drawLineAt(c, dlText, th.text, dlBarR.left, dlBarR.top - cell * 0.25f);
+
+                  // Шкала прогресса
+                  paint.setColor(th.btnBg);
+                  c.drawRoundRect(dlBarR, dlBarR.height() * 0.4f, dlBarR.height() * 0.4f, paint);
+                  if (dlPercent > 0) {
+                      float fillW = dlBarR.width() * Math.max(0.04f, Math.min(1f, dlPercent / 100f));
+                      rect.set(dlBarR.left, dlBarR.top, dlBarR.left + fillW, dlBarR.bottom);
+                      paint.setColor(th.accent);
+                      c.drawRoundRect(rect, dlBarR.height() * 0.4f, dlBarR.height() * 0.4f, paint);
+                  }
+
+                  String actLabel = dlReadyUri != null ? "Установить" : (dlDownloading ? "Жди..." : "Скачать");
+                  drawChip(c, dlActionR, actLabel, dlReadyUri != null, cell * 0.42f);
+                  drawChip(c, dlHideR, "Скрыть", false, cell * 0.42f);
               }
 
               private void drawFoods(Canvas c) {
@@ -2580,7 +2806,6 @@ jobs:
                   c.drawRoundRect(rect, bw * 0.3f, bw * 0.3f, paint);
               }
 
-              /** Рисует круглую стрелку (дугу со стрелкой на конце) внутри кнопки. */
               private void drawCurvedArrow(Canvas c, float cx, float cy, float rArc, boolean clockwise, int color) {
                   paint.setStyle(Paint.Style.STROKE);
                   paint.setStrokeWidth(Math.max(2.5f, rArc * 0.22f));
@@ -2596,8 +2821,7 @@ jobs:
                   float tx = cx + (float) Math.cos(endRad) * rArc;
                   float ty = cy + (float) Math.sin(endRad) * rArc;
 
-                  // касательная в точке конца дуги
-                  float dirX = - (float) Math.sin(endRad) * (clockwise ? 1f : -1f);
+                  float dirX = -(float) Math.sin(endRad) * (clockwise ? 1f : -1f);
                   float dirY = (float) Math.cos(endRad) * (clockwise ? 1f : -1f);
                   float len = (float) Math.sqrt(dirX * dirX + dirY * dirY);
                   dirX /= len; dirY /= len;
