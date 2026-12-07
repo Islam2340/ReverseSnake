@@ -143,7 +143,7 @@ jobs:
           cat > app/src/main/res/values/colors.xml <<'EOF_FILE'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <color name="ic_bg">#0E141B</color>
+              <color name="ic_bg">#C4D3A0</color>
           </resources>
           EOF_FILE
           mkdir -p $(dirname app/src/main/res/drawable/ic_launcher_foreground.xml)
@@ -154,22 +154,50 @@ jobs:
               android:height="108dp"
               android:viewportWidth="108"
               android:viewportHeight="108">
+
+              <!-- Сетка поля -->
               <path
-                  android:pathData="M36,34 L72,34 Q80,34 80,42 Q80,50 72,50 L40,50 Q32,50 32,58 Q32,66 40,66 L60,66"
-                  android:strokeColor="#B6FF6B"
-                  android:strokeWidth="10"
-                  android:strokeLineCap="round"
-                  android:strokeLineJoin="round"
+                  android:pathData="M14,0 V108 M22,0 V108 M30,0 V108 M38,0 V108 M46,0 V108 M54,0 V108 M62,0 V108 M70,0 V108 M78,0 V108 M86,0 V108 M94,0 V108 M0,14 H108 M0,22 H108 M0,30 H108 M0,38 H108 M0,46 H108 M0,54 H108 M0,62 H108 M0,70 H108 M0,78 H108 M0,86 H108 M0,94 H108"
+                  android:strokeColor="#9BB076"
+                  android:strokeWidth="1.2" />
+
+              <!-- Тонкая ретро-рамка -->
+              <path
+                  android:pathData="M24,22 H84 L86,24 V84 L84,86 H24 L22,84 V24 Z"
+                  android:strokeColor="#1E2A12"
+                  android:strokeWidth="1.8"
+                  android:fillColor="#00000000" />
+
+              <!-- Квадратные сегменты змейки -->
+              <path
+                  android:pathData="M30.8,30.8 H37.2 V37.2 H30.8 Z M38.8,30.8 H45.2 V37.2 H38.8 Z M46.8,30.8 H53.2 V37.2 H46.8 Z M54.8,30.8 H61.2 V37.2 H54.8 Z M62.8,30.8 H69.2 V37.2 H62.8 Z M30.8,38.8 H37.2 V45.2 H30.8 Z M30.8,46.8 H37.2 V53.2 H30.8 Z M38.8,46.8 H45.2 V53.2 H38.8 Z M62.8,54.8 H69.2 V61.2 H62.8 Z M70.8,54.8 H77.2 V61.2 H70.8 Z M70.8,62.8 H77.2 V69.2 H70.8 Z M70.8,70.8 H77.2 V77.2 H70.8 Z M62.8,70.8 H69.2 V77.2 H62.8 Z M54.8,70.8 H61.2 V77.2 H54.8 Z"
+                  android:fillColor="#1E2A12" />
+
+              <!-- Округлённая голова (в ширину сегмента) -->
+              <path
+                  android:pathData="M70.8,30.8 H74.5 Q77.6,30.8 77.6,34 Q77.6,37.2 74.5,37.2 H70.8 Z"
+                  android:fillColor="#1E2A12" />
+
+              <!-- Взрыв в центре (внешний контур) -->
+              <path
+                  android:pathData="M54,36 L57,46 L66,40 L62,49 L71,52 L63,56 L69,65 L59,62 L56,71 L52,62 L42,66 L46,57 L37,54 L45,50 L40,41 L50,46 Z"
+                  android:fillColor="#1E2A12" />
+
+              <!-- Взрыв в центре (светлая сердцевина) -->
+              <path
+                  android:pathData="M54,43 L56,49 L62,46 L59,51 L65,53 L60,56 L63,61 L57,59 L55,65 L52,59 L47,62 L49,56 L44,54 L49,51 L46,46 L52,49 Z"
+                  android:fillColor="#C4D3A0" />
+
+              <!-- Полое пиксельное яблоко внизу слева -->
+              <path
+                  android:pathData="M32,68 H38 V70 H40 V74 H38 V76 H32 V74 H30 V70 H32 Z"
+                  android:strokeColor="#1E2A12"
+                  android:strokeWidth="1.5"
                   android:fillColor="#00000000" />
               <path
-                  android:pathData="M60,66 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0"
-                  android:fillColor="#B6FF6B" />
-              <path
-                  android:pathData="M62,63 m-1.8,0 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0"
-                  android:fillColor="#0E141B" />
-              <path
-                  android:pathData="M76,66 m-5.5,0 a5.5,5.5 0 1,0 11,0 a5.5,5.5 0 1,0 -11,0"
-                  android:fillColor="#FF4D5A" />
+                  android:pathData="M35,68 V65 M35,66 L38,64"
+                  android:strokeColor="#1E2A12"
+                  android:strokeWidth="1.5" />
           </vector>
           EOF_FILE
           mkdir -p $(dirname app/src/main/res/mipmap-anydpi-v21/ic_launcher.xml)
