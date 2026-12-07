@@ -52,7 +52,7 @@ jobs:
           mkdir -p $(dirname gradle.properties)
           cat > gradle.properties <<'EOF_FILE'
           org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
-          android.useAndroidX=false
+          android.useAndroidX=true
           android.nonTransitiveRClass=true
           EOF_FILE
           mkdir -p $(dirname app/build.gradle)
@@ -101,6 +101,10 @@ jobs:
                   sourceCompatibility JavaVersion.VERSION_1_8
                   targetCompatibility JavaVersion.VERSION_1_8
               }
+          }
+
+          dependencies {
+              implementation 'androidx.core:core:1.12.0'
           }
           EOF_FILE
           mkdir -p $(dirname app/src/main/res/xml/file_paths.xml)
