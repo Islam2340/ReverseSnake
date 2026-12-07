@@ -957,11 +957,10 @@ jobs:
               private static final int FREEZE_TICKS = 50;
               private static final float BOMB_FUSE = 20f;
               private static final long BITE_DURATION_MS = 5000L;
-              private static final long ONE_BTN_HOLD_MS = 240L;
               private static final int START_LIVES = 3;
               private static final int APPLES_PER_LIFE = 20;
-              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_SPLIT = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5, CTRL_ONE_BTN = 6, CTRL_DPAD_JOY = 7;
-              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "4 кнопки", "Свайпы", "Умный тап", "1 кнопка", "Крест+джой"};
+              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_SPLIT = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5, CTRL_ARC_PAIR = 6, CTRL_DPAD_JOY = 7;
+              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "4 кнопки", "Свайпы", "Умный тап", "2 дуги", "Крест+джой"};
 
               private static final class Popup {
                   final String text;
@@ -1098,7 +1097,6 @@ jobs:
               private boolean walls = true;
               private boolean mirror = false;
               private boolean smooth = true;
-              private boolean showPopups = true;
               private DashPathEffect dashEffect;
               private int cols = 16, rows, cell, offX, offY;
               private float btnX, btnY, btnR;
@@ -1109,7 +1107,7 @@ jobs:
               private final RectF[] styleR = {new RectF(), new RectF(), new RectF()};
               private final RectF[] wallsR = {new RectF(), new RectF()};
               private final RectF soundR = new RectF();
-              private final RectF[] optR = {new RectF(), new RectF(), new RectF()};
+              private final RectF[] optR = {new RectF(), new RectF()};
               private final RectF[] orientR = {new RectF(), new RectF()};
               private final RectF playR = new RectF();
               private final RectF[] ctrlR = {
@@ -1123,21 +1121,9 @@ jobs:
               private final float[] spX = new float[4], spY = new float[4];
               private final int[] spId = {-1, -1, -1, -1};
 
-              // Режим «1 кнопка»
-              private float oneX, oneY, oneR;
-              private int oneId = -1;
-              private long oneDownMs = 0;
-              private boolean oneHoldBoosted = false;
-              private final Runnable oneHoldRunnable = new Runnable() {
-                  @Override
-                  public void run() {
-                      if (state == PLAY && oneId != -1) {
-                          oneHoldBoosted = true;
-                          boosting = true;
-                          invalidate();
-                      }
-                  }
-              };
+              // Режим «2 дуги»: две крупные круглые кнопки друг над другом (верх — по часовой, низ — против)
+              private float arcTopX, arcTopY, arcBotX, arcBotY, arcR;
+              private int arcTopId = -1, arcBotId = -1;
 
               private int leftId = -1, rightId = -1, dpadSector = -1;
               private long lastSwipeMs = 0;
@@ -1185,7 +1171,6 @@ jobs:
                   walls = prefs.getBoolean("walls", true);
                   mirror = prefs.getBoolean("mirror", false);
                   smooth = prefs.getBoolean("smooth", true);
-                  showPopups = prefs.getBoolean("showPopups", true);
                   sound.setEnabled(prefs.getBoolean("sound", true));
                   String v = "";
                   try {
@@ -1275,12 +1260,10 @@ jobs:
               }
 
               private void resetTouches() {
-                  handler.removeCallbacks(oneHoldRunnable);
-                  steerId = boostId = padId = leftId = rightId = oneId = -1;
+                  steerId = boostId = padId = leftId = rightId = arcTopId = arcBotId = -1;
                   for (int k = 0; k < 4; k++) {
                       spId[k] = -1;
                   }
-                  oneHoldBoosted = false;
                   boosting = false;
                   dpadSector = -1;
                   padKx = padKy = 0;
@@ -1321,7 +1304,6 @@ jobs:
               }
 
               private void addPopup(String text, int gx, int gy, int color) {
-                  if (!showPopups) return;
                   popups.add(new Popup(text, offX + (gx + 0.5f) * cell, offY + (gy + 0.3f) * cell, color));
               }
 
@@ -1360,7 +1342,15 @@ jobs:
                       btnY = cy;
                       pauseR = cell * 1.2f; pauseX = w / 2f; pauseY = cy;
                       padR = cell * 2.5f; padX = offX + padR + cell * 0.3f; padY = cy;
-                      oneR = cell * 2.6f; oneX = offX + oneR + cell * 0.4f; oneY = cy;
+
+                      // Две большие круглые кнопки друг над другом слева
+                      arcR = Math.min(cell * 1.75f, free * 0.24f);
+                      float gapArc = cell * 0.35f;
+                      float midY = offY + rows * cell + free * 0.52f;
+                      arcTopX = arcBotX = offX + arcR + cell * 0.45f;
+                      arcTopY = midY - arcR - gapArc * 0.5f;
+                      arcBotY = midY + arcR + gapArc * 0.5f;
+
                       if (ctrl == CTRL_DPAD || ctrl == CTRL_DPAD_JOY) {
                           padR = cell * 3.0f;
                           padX = offX + padR + cell * 0.1f;
@@ -1391,9 +1381,15 @@ jobs:
                       padR = Math.min(cell * 2.3f, colW * 0.44f);
                       padX = colW / 2f;
                       padY = h - padR - cell * 0.6f;
-                      oneR = Math.min(cell * 2.5f, colW * 0.45f);
-                      oneX = colW / 2f;
-                      oneY = h - oneR - cell * 0.6f;
+
+                      // Две большие кнопки друг над другом в левой колонке
+                      arcR = Math.min(cell * 1.85f, colW * 0.38f);
+                      float gapArc = cell * 0.45f;
+                      float midY = h * 0.66f;
+                      arcTopX = arcBotX = colW / 2f;
+                      arcTopY = midY - arcR - gapArc * 0.5f;
+                      arcBotY = midY + arcR + gapArc * 0.5f;
+
                       pauseR = cell * 1.0f; pauseX = rx; pauseY = cell * 2.3f;
                       btnR = Math.min(cell * 1.7f, colW * 0.4f); btnX = rx; btnY = h - cell * 2.7f;
                       if (ctrl == CTRL_DPAD || ctrl == CTRL_DPAD_JOY) {
@@ -1424,7 +1420,8 @@ jobs:
                       btnX = w - btnX;
                       pauseX = w - pauseX;
                       padX = w - padX;
-                      oneX = w - oneX;
+                      arcTopX = w - arcTopX;
+                      arcBotX = w - arcBotX;
                       for (int k = 0; k < 4; k++) {
                           spX[k] = w - spX[k];
                       }
@@ -1464,10 +1461,13 @@ jobs:
                   menuColX = colX; menuStyleY = sy; menuCtrlY = cy1; menuWallsY = wy; menuOptY = opty; menuOrientY = oy;
                   float gap = cell * 0.22f;
                   float sw = (colW - 2 * gap) / 3f;
+                  float sw2 = (colW - gap) / 2f;
                   float sw4 = (colW - 3 * gap) / 4f;
                   for (int i = 0; i < 3; i++) {
                       styleR[i].set(colX + i * (sw + gap), sy, colX + i * (sw + gap) + sw, sy + bh);
-                      optR[i].set(colX + i * (sw + gap), opty, colX + i * (sw + gap) + sw, opty + bh);
+                  }
+                  for (int i = 0; i < 2; i++) {
+                      optR[i].set(colX + i * (sw2 + gap), opty, colX + i * (sw2 + gap) + sw2, opty + bh);
                   }
                   for (int i = 0; i < 4; i++) {
                       ctrlR[i].set(colX + i * (sw4 + gap), cy1, colX + i * (sw4 + gap) + sw4, cy1 + bh);
@@ -1476,9 +1476,8 @@ jobs:
                   wallsR[0].set(colX, wy, colX + sw, wy + bh);
                   wallsR[1].set(colX + sw + gap, wy, colX + 2 * sw + gap, wy + bh);
                   soundR.set(colX + 2 * (sw + gap), wy, colX + 3 * sw + 2 * gap, wy + bh);
-                  float cw2 = (colW - gap) / 2f;
                   for (int i = 0; i < 2; i++) {
-                      orientR[i].set(colX + i * (cw2 + gap), oy, colX + i * (cw2 + gap) + cw2, oy + bh);
+                      orientR[i].set(colX + i * (sw2 + gap), oy, colX + i * (sw2 + gap) + sw2, oy + bh);
                   }
                   float playW = (colW - 2 * gap) * 0.48f;
                   float sideW = (colW - 2 * gap - playW) / 2f;
@@ -1539,11 +1538,6 @@ jobs:
               private void toggleSmooth() {
                   smooth = !smooth;
                   prefs.edit().putBoolean("smooth", smooth).apply();
-              }
-
-              private void togglePopups() {
-                  showPopups = !showPopups;
-                  prefs.edit().putBoolean("showPopups", showPopups).apply();
               }
 
               private void setLandscape(boolean wantLand) {
@@ -1625,7 +1619,6 @@ jobs:
                   if (soundR.contains(x, y)) { toggleSound(); return true; }
                   if (optR[0].contains(x, y)) { toggleMirror(); return true; }
                   if (optR[1].contains(x, y)) { toggleSmooth(); return true; }
-                  if (optR[2].contains(x, y)) { togglePopups(); return true; }
                   if (state == READY) {
                       for (int i = 0; i < 2; i++) {
                           if (orientR[i].contains(x, y)) { setLandscape(i == 1); return true; }
@@ -2074,12 +2067,18 @@ jobs:
                           if (startedNow) waiting = false;
                           if (pauseHit) {
                               pauseGame();
-                          } else if (ctrl == CTRL_ONE_BTN && oneId == -1 && inCircle(x, y, oneX, oneY, oneR)) {
-                              oneId = id;
-                              oneDownMs = System.currentTimeMillis();
-                              oneHoldBoosted = false;
-                              handler.removeCallbacks(oneHoldRunnable);
-                              handler.postDelayed(oneHoldRunnable, ONE_BTN_HOLD_MS);
+                          } else if (ctrl == CTRL_ARC_PAIR && arcTopId == -1 && inCircle(x, y, arcTopX, arcTopY, arcR)) {
+                              arcTopId = id;
+                              if (wasPlaying) {
+                                  turnRel(true);
+                                  performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                              }
+                          } else if (ctrl == CTRL_ARC_PAIR && arcBotId == -1 && inCircle(x, y, arcBotX, arcBotY, arcR)) {
+                              arcBotId = id;
+                              if (wasPlaying) {
+                                  turnRel(false);
+                                  performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                              }
                           } else if (inCircle(x, y, btnX, btnY, btnR)) {
                               boostId = id;
                               boosting = true;
@@ -2138,22 +2137,9 @@ jobs:
                           break;
                       case MotionEvent.ACTION_UP:
                       case MotionEvent.ACTION_POINTER_UP:
-                          if (id == oneId) {
-                              handler.removeCallbacks(oneHoldRunnable);
-                              long held = System.currentTimeMillis() - oneDownMs;
-                              oneId = -1;
-                              if (oneHoldBoosted) {
-                                  oneHoldBoosted = false;
-                                  if (boostId == -1) boosting = false;
-                              } else if (held < ONE_BTN_HOLD_MS && state == PLAY) {
-                                  turnRel(true);
-                                  performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                              }
-                          }
-                          if (id == boostId) {
-                              boostId = -1;
-                              if (!oneHoldBoosted) boosting = false;
-                          }
+                          if (id == arcTopId) arcTopId = -1;
+                          if (id == arcBotId) arcBotId = -1;
+                          if (id == boostId) { boostId = -1; boosting = false; }
                           if (id == steerId) steerId = -1;
                           if (id == padId) { padId = -1; padKx = padKy = 0; dpadSector = -1; }
                           if (id == leftId) leftId = -1;
@@ -2594,18 +2580,49 @@ jobs:
                   c.drawRoundRect(rect, bw * 0.3f, bw * 0.3f, paint);
               }
 
-              private void drawOneButton(Canvas c) {
-                  boolean pressed = oneId != -1;
-                  drawBtn(c, oneX, oneY, oneR,
-                          oneHoldBoosted ? th.onBoostBg : (pressed ? th.onTurnBg : th.btnBg),
-                          pressed ? th.onStroke : th.btnStroke);
-                  paint.setColor(pressed ? th.onIcon : th.iconTurn);
-                  paint.setTextAlign(Paint.Align.CENTER);
-                  paint.setTextSize(oneR * 0.42f);
-                  c.drawText(oneHoldBoosted ? "ГАЗ" : "↻", oneX, oneY - oneR * 0.05f, paint);
-                  paint.setTextSize(oneR * 0.22f);
-                  paint.setColor(pressed ? th.onIcon : th.muted);
-                  c.drawText("тап / держи", oneX, oneY + oneR * 0.36f, paint);
+              /** Рисует круглую стрелку (дугу со стрелкой на конце) внутри кнопки. */
+              private void drawCurvedArrow(Canvas c, float cx, float cy, float rArc, boolean clockwise, int color) {
+                  paint.setStyle(Paint.Style.STROKE);
+                  paint.setStrokeWidth(Math.max(2.5f, rArc * 0.22f));
+                  paint.setStrokeCap(Paint.Cap.ROUND);
+                  paint.setColor(color);
+
+                  float startDeg = clockwise ? -145f : -35f;
+                  float sweepDeg = clockwise ? 235f : -235f;
+                  rect.set(cx - rArc, cy - rArc, cx + rArc, cy + rArc);
+                  c.drawArc(rect, startDeg, sweepDeg, false, paint);
+
+                  float endRad = (float) Math.toRadians(startDeg + sweepDeg);
+                  float tx = cx + (float) Math.cos(endRad) * rArc;
+                  float ty = cy + (float) Math.sin(endRad) * rArc;
+
+                  // касательная в точке конца дуги
+                  float dirX = - (float) Math.sin(endRad) * (clockwise ? 1f : -1f);
+                  float dirY = (float) Math.cos(endRad) * (clockwise ? 1f : -1f);
+                  float len = (float) Math.sqrt(dirX * dirX + dirY * dirY);
+                  dirX /= len; dirY /= len;
+                  float normX = -dirY, normY = dirX;
+
+                  float headLen = rArc * 0.45f;
+                  float headW = rArc * 0.34f;
+                  paint.setStyle(Paint.Style.FILL);
+                  path.reset();
+                  path.moveTo(tx + dirX * headLen * 0.55f, ty + dirY * headLen * 0.55f);
+                  path.lineTo(tx - dirX * headLen * 0.45f + normX * headW, ty - dirY * headLen * 0.45f + normY * headW);
+                  path.lineTo(tx - dirX * headLen * 0.45f - normX * headW, ty - dirY * headLen * 0.45f - normY * headW);
+                  path.close();
+                  c.drawPath(path, paint);
+                  paint.setStrokeCap(Paint.Cap.BUTT);
+              }
+
+              private void drawArcPair(Canvas c) {
+                  boolean topPr = arcTopId != -1;
+                  boolean botPr = arcBotId != -1;
+                  drawBtn(c, arcTopX, arcTopY, arcR, topPr ? th.onTurnBg : th.btnBg, topPr ? th.onStroke : th.btnStroke);
+                  drawCurvedArrow(c, arcTopX, arcTopY, arcR * 0.46f, true, topPr ? th.onIcon : th.iconTurn);
+
+                  drawBtn(c, arcBotX, arcBotY, arcR, botPr ? th.onTurnBg : th.btnBg, botPr ? th.onStroke : th.btnStroke);
+                  drawCurvedArrow(c, arcBotX, arcBotY, arcR * 0.46f, false, botPr ? th.onIcon : th.iconTurn);
               }
 
               private void drawPad(Canvas c) {
@@ -2644,8 +2661,8 @@ jobs:
                       drawTurnBig(c, trX, trY, trR, rightId != -1, true);
                   } else if (ctrl == CTRL_SPLIT) {
                       drawSplit(c);
-                  } else if (ctrl == CTRL_ONE_BTN) {
-                      drawOneButton(c);
+                  } else if (ctrl == CTRL_ARC_PAIR) {
+                      drawArcPair(c);
                   }
               }
 
@@ -2828,7 +2845,6 @@ jobs:
                   drawLineAt(c, "Опции", th.muted, menuColX, menuOptY - cell * 0.2f);
                   drawChip(c, optR[0], mirror ? "Зеркало: ВКЛ" : "Зеркало", mirror, ts);
                   drawChip(c, optR[1], smooth ? "Плавность" : "По клеткам", smooth, ts);
-                  drawChip(c, optR[2], showPopups ? "Цифры: ВКЛ" : "Цифры: ВЫКЛ", showPopups, ts);
 
                   if (ready) {
                       paint.setTextAlign(Paint.Align.LEFT);
