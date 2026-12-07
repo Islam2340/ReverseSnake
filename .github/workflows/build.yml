@@ -738,8 +738,8 @@ jobs:
               private static final long BITE_DURATION_MS = 5000L;
               private static final int START_LIVES = 3;
               private static final int APPLES_PER_LIFE = 20;
-              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_SPLIT = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5, CTRL_TARGET = 6, CTRL_DPAD_JOY = 7;
-              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "4 кнопки", "Свайпы", "Умный тап", "К точке", "Крест+джой"};
+              private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_SPLIT = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5, CTRL_VEER = 6, CTRL_DPAD_JOY = 7;
+              private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "4 кнопки", "Свайпы", "Умный тап", "Веер", "Крест+джой"};
 
               // ---------- стили оформления ----------
 
@@ -851,7 +851,6 @@ jobs:
               private float pauseX, pauseY, pauseR;
               private float padAx, padAy; // точка, где палец коснулся джойстика — отсюда считается отклонение
               private float padX, padY, padR, padKx, padKy; // фиксированный джойстик / крестовина
-              private int targetX = -1, targetY = -1; // цель для режима «К точке»
               private float joyR;
               private final RectF[] styleR = {new RectF(), new RectF(), new RectF()};
               private final RectF[] wallsR = {new RectF(), new RectF()};
@@ -868,6 +867,12 @@ jobs:
               private float spR;                           // раздельные 4 кнопки: 0-вверх, 1-вправо, 2-вниз, 3-влево
               private final float[] spX = new float[4], spY = new float[4];
               private final int[] spId = {-1, -1, -1, -1};
+
+              // Веерное управление (анатомический веер под палец)
+              private final float[] veerX = new float[4], veerY = new float[4];
+              private float veerR;
+              private final int[] veerId = {-1, -1, -1, -1};
+
               private int leftId = -1, rightId = -1, dpadSector = -1;
               private long lastSwipeMs = 0;
               private float menuCx, menuColX, menuStyleY, menuOrientY, menuTitleY, menuHelpY;
@@ -923,7 +928,10 @@ jobs:
 
               private void resetTouches() {
                   steerId = boostId = padId = leftId = rightId = -1;
-                  for (int k = 0; k < 4; k++) spId[k] = -1;
+                  for (int k = 0; k < 4; k++) {
+                      spId[k] = -1;
+                      veerId[k] = -1;
+                  }
                   boosting = false;
                   dpadSector = -1;
                   padKx = padKy = 0;
@@ -1025,6 +1033,26 @@ jobs:
                           // по центру: пауза сверху, ускорение снизу
                           pauseR = cell * 0.9f; pauseX = w / 2f; pauseY = cy - cell * 1.8f;
                           btnR = cell * 1.4f; btnX = w / 2f; btnY = cy + cell * 1.15f;
+                      } else if (ctrl == CTRL_VEER) {
+                          // Анатомический веер под левый большой палец
+                          // Массивные кнопки с запасом (1.8 клетки) во избежание промахов
+                          veerR = cell * 1.8f;
+                          float centerX = offX - cell * 0.3f; // смещен немного за экран для красивой дуги
+                          float centerY = h - cell * 0.3f;   // веер исходит из левого нижнего угла
+                          float radius = cell * 4.6f;        // вынос кнопок вперед
+                          float baseAngle = -12f;            // дуга от почти горизонтали вверх
+                          float angleStep = 24.5f;           // шаг веера
+
+                          // Кнопки по порядку: Влево (3), Вверх (0), Вниз (2), Вправо (1)
+                          int[] seq = {3, 0, 2, 1};
+                          for (int i = 0; i < 4; i++) {
+                              double rAngle = Math.toRadians(baseAngle + i * angleStep);
+                              veerX[seq[i]] = centerX + (float) (Math.cos(rAngle) * radius);
+                              veerY[seq[i]] = centerY - (float) (Math.sin(rAngle) * radius);
+                          }
+
+                          pauseR = cell * 1.1f; pauseX = w / 2f - cell * 0.3f; pauseY = cy - cell * 0.8f;
+                          btnR = cell * 1.8f; btnX = offX + cols * cell - btnR - cell * 0.5f; btnY = cy;
                       }
                   } else {
                       float colW = offX;
@@ -1058,6 +1086,24 @@ jobs:
                           pauseR = cell * 0.9f; pauseX = rx; pauseY = cell * 1.8f;
                           btnR = Math.min(cell * 1.3f, colW * 0.32f);
                           btnX = colW / 2f; btnY = cell * 7.2f;
+                      } else if (ctrl == CTRL_VEER) {
+                          // В горизонтальном режиме выносим веер в левую колонку, а Boost — в правую
+                          veerR = Math.min(cell * 1.8f, colW * 0.40f);
+                          float centerX = -cell * 0.5f;
+                          float centerY = h + cell * 0.5f;
+                          float radius = colW * 1.15f;
+                          float baseAngle = 10f;
+                          float angleStep = 24f;
+
+                          int[] seq = {3, 0, 2, 1};
+                          for (int i = 0; i < 4; i++) {
+                              double rAngle = Math.toRadians(baseAngle + i * angleStep);
+                              veerX[seq[i]] = centerX + (float) (Math.cos(rAngle) * radius);
+                              veerY[seq[i]] = centerY - (float) (Math.sin(rAngle) * radius);
+                          }
+
+                          btnR = Math.min(cell * 1.7f, colW * 0.4f); btnX = rx; btnY = h - cell * 2.7f;
+                          pauseR = cell * 1.0f; pauseX = rx; pauseY = cell * 2.3f;
                       }
                   }
               }
@@ -1163,7 +1209,6 @@ jobs:
               private void setCtrl(int i) {
                   ctrl = i;
                   prefs.edit().putInt("ctrl", i).apply();
-                  targetX = targetY = -1;
                   resetTouches();
                   layoutControls(getWidth(), getHeight());
               }
@@ -1252,7 +1297,6 @@ jobs:
                   biteUntil = 0;
                   bitePausedLeft = 0;
                   bombIdx = -1;
-                  targetX = targetY = -1;
                   waiting = false;
                   refillFoods();
                   state = READY;
@@ -1326,57 +1370,10 @@ jobs:
                   return -1;
               }
 
-              // ---------- автонаведение к точке ----------
-
-              private void steerToTarget() {
-                  if (snake.isEmpty() || targetX < 0) return;
-                  int[] head = snake.get(0);
-                  if (head[0] == targetX && head[1] == targetY) {
-                      targetX = targetY = -1;
-                      return;
-                  }
-                  int[][] cands = {{dx, dy}, {-dy, dx}, {dy, -dx}};
-                  int bestDx = dx, bestDy = dy;
-                  int bestScore = Integer.MAX_VALUE;
-                  boolean canBite = biteLeftMs() > 0;
-                  for (int[] c : cands) {
-                      int cx = head[0] + c[0], cy = head[1] + c[1];
-                      if (walls) {
-                          if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) continue;
-                      } else {
-                          cx = (cx + cols) % cols;
-                          cy = (cy + rows) % rows;
-                      }
-                      boolean hitBody = false;
-                      if (!canBite) {
-                          for (int i = 0; i < snake.size() - 1; i++) {
-                              int[] s = snake.get(i);
-                              if (s[0] == cx && s[1] == cy) { hitBody = true; break; }
-                          }
-                      }
-                      int distX = Math.abs(cx - targetX);
-                      int distY = Math.abs(cy - targetY);
-                      if (!walls) {
-                          distX = Math.min(distX, cols - distX);
-                          distY = Math.min(distY, rows - distY);
-                      }
-                      int sc = distX + distY + (hitBody ? 10000 : 0);
-                      if (sc < bestScore) {
-                          bestScore = sc;
-                          bestDx = c[0];
-                          bestDy = c[1];
-                      }
-                  }
-                  dx = bestDx;
-                  dy = bestDy;
-              }
-
               // ---------- ход игры ----------
 
               private void step() {
-                  if (ctrl == CTRL_TARGET && targetX >= 0) {
-                      steerToTarget();
-                  } else if (!dirQueue.isEmpty()) {
+                  if (!dirQueue.isEmpty()) {
                       int[] d = dirQueue.poll();
                       dx = d[0]; dy = d[1];
                   }
@@ -1388,10 +1385,6 @@ jobs:
                   } else {
                       nx = (nx + cols) % cols;
                       ny = (ny + rows) % rows;
-                  }
-
-                  if (nx == targetX && ny == targetY) {
-                      targetX = targetY = -1;
                   }
 
                   ticks++;
@@ -1731,12 +1724,17 @@ jobs:
                                       break;
                                   }
                               }
-                          } else if (ctrl == CTRL_TARGET) {
-                              if (wasPlaying) {
-                                  int tx = (int) Math.floor((x - offX) / cell);
-                                  int ty = (int) Math.floor((y - offY) / cell);
-                                  targetX = Math.max(0, Math.min(cols - 1, tx));
-                                  targetY = Math.max(0, Math.min(rows - 1, ty));
+                          } else if (ctrl == CTRL_VEER) {
+                              int[][] dirs = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+                              for (int k = 0; k < 4; k++) {
+                                  if (veerId[k] == -1 && inCircle(x, y, veerX[k], veerY[k], veerR)) {
+                                      veerId[k] = id;
+                                      if (wasPlaying) {
+                                          setDir(dirs[k][0], dirs[k][1]);
+                                          performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                                      }
+                                      break;
+                                  }
                               }
                           } else if (ctrl == CTRL_SMART_TAP) {
                               if (wasPlaying && !startedNow) handleSmartTap(x, y);
@@ -1765,6 +1763,7 @@ jobs:
                                       else updatePad(e.getX(i), e.getY(i));
                                   }
                               }
+                              // Для веера не нужен drag, но если палец съехал с кнопки, даем свободу
                               invalidate();
                           }
                           break;
@@ -1775,7 +1774,10 @@ jobs:
                           if (id == padId) { padId = -1; padKx = padKy = 0; dpadSector = -1; }
                           if (id == leftId) leftId = -1;
                           if (id == rightId) rightId = -1;
-                          for (int k = 0; k < 4; k++) if (id == spId[k]) spId[k] = -1;
+                          for (int k = 0; k < 4; k++) {
+                              if (id == spId[k]) spId[k] = -1;
+                              if (id == veerId[k]) veerId[k] = -1;
+                          }
                           invalidate();
                           break;
                       case MotionEvent.ACTION_CANCEL:
@@ -1823,17 +1825,6 @@ jobs:
                   c.drawRoundRect(rect, cell * th.fieldRad, cell * th.fieldRad, paint);
                   paint.setPathEffect(null);
                   paint.setStyle(Paint.Style.FILL);
-
-                  // метка цели для режима «К точке»
-                  if (state == PLAY && ctrl == CTRL_TARGET && targetX >= 0) {
-                      float tcx = offX + (targetX + 0.5f) * cell;
-                      float tcy = offY + (targetY + 0.5f) * cell;
-                      paint.setStyle(Paint.Style.STROKE);
-                      paint.setStrokeWidth(cell * 0.09f);
-                      paint.setColor(th.accent);
-                      c.drawCircle(tcx, tcy, cell * 0.45f, paint);
-                      paint.setStyle(Paint.Style.FILL);
-                  }
 
                   drawFoods(c);
 
@@ -2208,6 +2199,8 @@ jobs:
                       drawTurnBig(c, trX, trY, trR, rightId != -1, true);
                   } else if (ctrl == CTRL_SPLIT) {
                       drawSplit(c);
+                  } else if (ctrl == CTRL_VEER) {
+                      drawVeer(c);
                   }
               }
 
@@ -2242,6 +2235,16 @@ jobs:
                       drawBtn(c, spX[k], spY[k], spR, pr ? th.onTurnBg : th.btnBg, pr ? th.onStroke : th.btnStroke);
                       paint.setColor(pr ? th.onIcon : th.iconTurn);
                       drawArrow(c, spX[k], spY[k], dirs[k][0], dirs[k][1], spR * 0.55f);
+                  }
+              }
+
+              private void drawVeer(Canvas c) {
+                  float[][] dirs = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+                  for (int k = 0; k < 4; k++) {
+                      boolean pr = veerId[k] != -1;
+                      drawBtn(c, veerX[k], veerY[k], veerR, pr ? th.onTurnBg : th.btnBg, pr ? th.onStroke : th.btnStroke);
+                      paint.setColor(pr ? th.onIcon : th.iconTurn);
+                      drawArrow(c, veerX[k], veerY[k], dirs[k][0], dirs[k][1], veerR * 0.55f);
                   }
               }
 
