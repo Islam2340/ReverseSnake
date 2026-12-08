@@ -251,27 +251,19 @@ jobs:
                   android:pathData="M58.8,46.6 L62.0,43.8 L64.4,46.2 L61.4,49.2 Z" />
               <!-- Блик на корпусе бомбы -->
               <path
-                  android:strokeColor="#C4D3A0"
-                  android:strokeWidth="1.2"
-                  android:strokeCap="round"
-                  android:fillColor="#00000000"
-                  android:pathData="M48.5,51.2 A6.2,6.2 0 0,1 52.8,48.2" />
+                  android:fillColor="#C4D3A0"
+                  android:pathData="M48.0,51.5 Q49.2,48.6 52.6,47.6 L53.1,49.1 Q50.3,50.0 49.4,52.2 Z" />
               <!-- Фитиль и искра -->
               <path
-                  android:strokeColor="#1E2A12"
-                  android:strokeWidth="1.4"
-                  android:strokeCap="round"
-                  android:fillColor="#00000000"
-                  android:pathData="M63.2,45.0 Q65.5,42.5 68.5,42.8" />
+                  android:fillColor="#1E2A12"
+                  android:pathData="M62.8,44.4 Q65.3,41.7 68.6,42.1 L68.4,43.6 Q65.8,43.3 63.9,45.5 Z" />
               <path
                   android:fillColor="#1E2A12"
                   android:pathData="M68.5,42.8 L67.2,39.6 L69.8,41.2 L71.8,39.2 L71.2,42.2 L73.8,43.2 L70.8,44.0 L71.4,46.6 L69.0,44.6 Z" />
               <!-- Искры вокруг фитиля -->
               <path
-                  android:strokeColor="#4B5C33"
-                  android:strokeWidth="1.1"
-                  android:strokeCap="round"
-                  android:pathData="M67.2,37.8 L66.6,36.2 M72.6,38.2 L73.8,36.8 M74.6,41.6 L76.4,41.6 M72.8,46.2 L74.2,47.4 M67.2,46.8 L66.0,48.0" />
+                  android:fillColor="#4B5C33"
+                  android:pathData="M66.7,38.0 L66.1,36.4 L67.1,36.0 L67.7,37.6 Z M72.2,37.8 L73.4,36.4 L74.2,37.1 L73.0,38.5 Z M74.6,41.1 L76.4,41.1 L76.4,42.2 L74.6,42.2 Z M73.2,45.8 L74.6,47.0 L73.9,47.8 L72.5,46.6 Z M67.6,47.2 L66.4,48.4 L65.6,47.6 L66.8,46.4 Z" />
               <!-- Лучи взрыва вокруг бомбы -->
               <path
                   android:fillColor="#4B5C33"
