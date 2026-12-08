@@ -484,9 +484,10 @@ jobs:
           cat > app/src/main/java/com/example/reversesnake/Updater.java <<'EOF_FILE'
           package com.example.reversesnake;
 
-          import android.app.Activity;
           import android.content.Context;
           import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.content.pm.ResolveInfo;
           import android.net.Uri;
           import android.os.Handler;
           import android.os.Looper;
@@ -502,6 +503,7 @@ jobs:
           import java.net.HttpURLConnection;
           import java.net.URL;
           import java.nio.charset.StandardCharsets;
+          import java.util.List;
 
           /**
            * Проверка и скачивание последнего APK из GitHub Releases во внутренний кэш
@@ -647,6 +649,7 @@ jobs:
                                   throw new Exception("Нет доступа к кэшу");
                               }
                               outFile = new File(dir, "ReverseSnake-update.apk");
+                              if (outFile.exists()) outFile.delete();
                               lastDownloadedFile = outFile;
 
                               URL url = new URL(info.apkUrl);
@@ -655,6 +658,11 @@ jobs:
                               conn.setConnectTimeout(10000);
                               conn.setReadTimeout(25000);
                               conn.setRequestProperty("User-Agent", "ReverseSnake-App");
+
+                              int httpCode = conn.getResponseCode();
+                              if (httpCode < 200 || httpCode >= 300) {
+                                  throw new Exception("HTTP " + httpCode);
+                              }
 
                               int total = conn.getContentLength();
                               long downloaded = 0;
@@ -693,6 +701,10 @@ jobs:
                               }
 
                               if (cancelled) return;
+                              if (!outFile.exists() || outFile.length() < 100_000L) {
+                                  outFile.delete();
+                                  throw new Exception("Файл повреждён");
+                              }
                               final File doneFile = outFile;
                               main.post(new Runnable() {
                                   @Override
@@ -725,15 +737,18 @@ jobs:
               }
 
               public void installApk(Context ctx, File apkFile) {
-                  if (ctx == null || apkFile == null || !apkFile.exists()) return;
+                  if (ctx == null || apkFile == null || !apkFile.exists() || apkFile.length() <= 0) return;
                   try {
                       String authority = ctx.getPackageName() + ".fileprovider";
                       Uri contentUri = androidx.core.content.FileProvider.getUriForFile(ctx, authority, apkFile);
                       Intent intent = new Intent(Intent.ACTION_VIEW);
                       intent.setDataAndType(contentUri, "application/vnd.android.package-archive");
-                      intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                      if (!(ctx instanceof Activity)) {
-                          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                      List<ResolveInfo> resInfoList = ctx.getPackageManager()
+                              .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+                      for (ResolveInfo resolveInfo : resInfoList) {
+                          String pkg = resolveInfo.activityInfo.packageName;
+                          ctx.grantUriPermissions(pkg, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                       }
                       ctx.startActivity(intent);
                   } catch (Throwable ignored) {
