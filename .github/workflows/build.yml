@@ -1683,8 +1683,17 @@ jobs:
               }
 
               private void setWalls(boolean w) {
+                  boolean changed = (w != walls);
                   walls = w;
                   prefs.edit().putBoolean("walls", w).apply();
+                  if (changed && state != READY) {
+                      level = 1;
+                      score = 0;
+                      lives = START_LIVES;
+                      stageIntroActive = false;
+                      startLevel();
+                      showToast("Режим сменён — с 1 уровня");
+                  }
               }
 
               private void toggleSound() {
