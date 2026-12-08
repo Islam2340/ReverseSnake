@@ -310,6 +310,7 @@ jobs:
 
           /**
            * Клиент таблицы рекордов через Supabase REST API.
+           * Для каждого режима (Стены / Насквозь) ведётся отдельная запись по device_id.
            */
           public class Leaderboard {
 
@@ -352,6 +353,10 @@ jobs:
                   this.deviceId = id;
               }
 
+              private String modeKey(boolean walls) {
+                  return deviceId + (walls ? "_walls" : "_thru");
+              }
+
               public String getPlayerName() {
                   String n = prefs.getString("playerName", "");
                   return (n == null || n.trim().isEmpty()) ? "Игрок" : n.trim();
@@ -372,6 +377,7 @@ jobs:
               public void submitScore(final int stages, final int apples, final boolean walls) {
                   if (stages <= 0) return;
                   final String name = getPlayerName();
+                  final String rowId = modeKey(walls);
                   new Thread(new Runnable() {
                       @Override
                       public void run() {
@@ -392,7 +398,7 @@ jobs:
                               iso.setTimeZone(TimeZone.getTimeZone("UTC"));
 
                               JSONObject body = new JSONObject();
-                              body.put("device_id", deviceId);
+                              body.put("device_id", rowId);
                               body.put("name", name);
                               body.put("stages", stages);
                               body.put("apples", apples);
@@ -413,6 +419,7 @@ jobs:
               }
 
               public void fetchTop10(final boolean wallsOnly, final Callback cb) {
+                  final String myRowId = modeKey(wallsOnly);
                   new Thread(new Runnable() {
                       @Override
                       public void run() {
@@ -443,7 +450,8 @@ jobs:
                               final List<Entry> list = new ArrayList<>();
                               for (int i = 0; i < arr.length(); i++) {
                                   JSONObject o = arr.getJSONObject(i);
-                                  boolean me = deviceId.equals(o.optString("device_id", ""));
+                                  String dId = o.optString("device_id", "");
+                                  boolean me = myRowId.equals(dId) || deviceId.equals(dId);
                                   list.add(new Entry(
                                           o.optString("name", "Игрок"),
                                           o.optInt("stages", 0),
@@ -1225,7 +1233,7 @@ jobs:
               private float menuCx, menuColX, menuStyleY, menuOrientY, menuTitleY, menuHelpY;
               private int dx = 1, dy = 0;
               private int state = READY;
-              private int level = 1, score = 0, best = 0, ticks = 0;
+              private int level = 1, score = 0, bestWalls = 0, bestThru = 0, ticks = 0;
               private int lives = START_LIVES;
               private float freezeLeft = 0;
               private long biteUntil = 0;
@@ -1259,7 +1267,8 @@ jobs:
                   sound = new SoundEngine(context);
                   prefs = context.getSharedPreferences("snake", Context.MODE_PRIVATE);
                   leaderboard = new Leaderboard(prefs);
-                  best = prefs.getInt("bestStages", 0);
+                  bestWalls = prefs.getInt("bestStages_walls", 0);
+                  bestThru = prefs.getInt("bestStages_thru", 0);
                   themeIdx = Math.max(0, Math.min(themes.length - 1, prefs.getInt("theme", 0)));
                   th = themes[themeIdx];
                   ctrl = Math.max(0, Math.min(CTRL_DPAD_JOY, prefs.getInt("ctrl", CTRL_PAD)));
@@ -1274,6 +1283,10 @@ jobs:
                   }
                   versionName = v == null ? "" : v;
                   checkUpdateSilent();
+              }
+
+              private int currentBest() {
+                  return walls ? bestWalls : bestThru;
               }
 
               private void checkUpdateSilent() {
@@ -1741,8 +1754,9 @@ jobs:
                               @Override
                               public void onClick(DialogInterface d, int w) {
                                   leaderboard.setPlayerName(input.getText().toString());
-                                  if (best > 0) {
-                                      leaderboard.submitScore(best, score, walls);
+                                  int b = currentBest();
+                                  if (b > 0) {
+                                      leaderboard.submitScore(b, score, walls);
                                   }
                                   loadLeaderboard(topWallsTab);
                               }
@@ -2043,12 +2057,23 @@ jobs:
               }
 
               private void saveBest(int stagesCleared) {
-                  if (stagesCleared >= best) {
-                      if (stagesCleared > best) {
-                          best = stagesCleared;
-                          prefs.edit().putInt("bestStages", best).apply();
+                  if (stagesCleared <= 0) return;
+                  if (walls) {
+                      if (stagesCleared > bestWalls) {
+                          bestWalls = stagesCleared;
+                          prefs.edit().putInt("bestStages_walls", bestWalls).apply();
                       }
-                      leaderboard.submitScore(best, score, walls);
+                      if (stagesCleared >= bestWalls) {
+                          leaderboard.submitScore(bestWalls, score, true);
+                      }
+                  } else {
+                      if (stagesCleared > bestThru) {
+                          bestThru = stagesCleared;
+                          prefs.edit().putInt("bestStages_thru", bestThru).apply();
+                      }
+                      if (stagesCleared >= bestThru) {
+                          leaderboard.submitScore(bestThru, score, false);
+                      }
                   }
               }
 
@@ -2084,6 +2109,9 @@ jobs:
 
               private void crash() {
                   lives--;
+                  if (lives <= 0 && level - 1 > 0) {
+                      saveBest(level - 1);
+                  }
                   state = lives > 0 ? LIFE_LOST : OVER;
                   lastEnd = System.currentTimeMillis();
                   sound.play(themeIdx, SoundEngine.CRASH);
@@ -2698,6 +2726,7 @@ jobs:
                   float right = offX + cols * cell;
                   float midX = offX + cols * cell / 2f;
                   long biteMs = biteLeftMs();
+                  int curBest = currentBest();
                   paint.setStyle(Paint.Style.FILL);
                   if (land) {
                       float lx = cell * 0.45f;
@@ -2714,7 +2743,7 @@ jobs:
                       paint.setColor(th.muted);
                       c.drawText("Рекорд:", rx, cell * 4.9f, paint);
                       paint.setColor(th.text);
-                      c.drawText(best + " ст.", rx, cell * 5.8f, paint);
+                      c.drawText(curBest + " ст.", rx, cell * 5.8f, paint);
                       float cnt = lives > 5 ? 2.5f : lives;
                       drawLives(c, rx + cnt * cell * 0.5f, cell * 7.0f);
                       float ty = offY + cell * 0.9f;
@@ -2739,7 +2768,7 @@ jobs:
                   c.drawText("Длина: " + n + " → цель " + GOAL_LENGTH, offX, cell * 2.1f, paint);
                   paint.setColor(th.muted);
                   paint.setTextAlign(Paint.Align.RIGHT);
-                  c.drawText("Рекорд: " + best + " ст.", right, cell * 1.2f, paint);
+                  c.drawText("Рекорд: " + curBest + " ст.", right, cell * 1.2f, paint);
                   drawLives(c, right, cell * 1.85f);
 
                   float ty = offY + cell * 0.9f;
@@ -2980,11 +3009,12 @@ jobs:
 
               private void drawLeaderboard(Canvas c) {
                   float cx = getWidth() / 2f;
+                  int tabBest = topWallsTab ? bestWalls : bestThru;
                   paint.setTextAlign(Paint.Align.CENTER);
                   paint.setTextSize(cell * 1.0f);
                   drawLineAt(c, "Топ-10 игроков", th.accent, cx, cell * 2.1f);
                   paint.setTextSize(cell * 0.52f);
-                  drawLineAt(c, "Твой ник: " + leaderboard.getPlayerName() + "  |  Рекорд: " + best + " ст.", th.muted, cx, cell * 3.1f);
+                  drawLineAt(c, "Твой ник: " + leaderboard.getPlayerName() + "  |  Рекорд: " + tabBest + " ст.", th.muted, cx, cell * 3.1f);
 
                   float tabTs = cell * 0.5f;
                   drawChip(c, topTabWallsR, "Стены", topWallsTab, tabTs);
