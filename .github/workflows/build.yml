@@ -997,7 +997,7 @@ jobs:
               private static final float BOMB_FUSE = 20f;
               private static final long BITE_DURATION_MS = 5000L;
               private static final int START_LIVES = 3;
-              private static final int APPLES_PER_LIFE = 20;
+              private static final int MAX_LIVES = 6;
               private static final int CTRL_PAD = 0, CTRL_DPAD = 1, CTRL_TURNS = 2, CTRL_SPLIT = 3, CTRL_SWIPE = 4, CTRL_SMART_TAP = 5, CTRL_ARC_PAIR = 6, CTRL_DPAD_JOY = 7;
               private static final String[] CTRL_NAMES = {"Джойстик", "Крестовина", "2 поворота", "4 кнопки", "Свайпы", "Умный тап", "2 дуги", "Крест+джой"};
 
@@ -1188,6 +1188,7 @@ jobs:
               private int state = READY;
               private int level = 1, score = 0, bestWalls = 0, bestThru = 0, ticks = 0;
               private int lives = START_LIVES;
+              private int applesSinceLife = 0;
               private float freezeLeft = 0;
               private long biteUntil = 0;
               private long bitePausedLeft = 0;
@@ -1318,7 +1319,7 @@ jobs:
               }
 
               private boolean isIntroMilestone(int lvl) {
-                  return lvl == 2 || lvl == 5 || lvl == 10;
+                  return lvl == 2 || lvl == 5 || lvl == 10 || lvl == 20 || lvl == 25 || lvl == 30;
               }
 
               private boolean prepareStageIntroIfNeeded(int targetLevel) {
@@ -1343,12 +1344,30 @@ jobs:
                               "Появляются клыки — дают 5 сек. укуса.",
                               "В это время можно прокусить свой хвост,",
                               "чтобы быстро укоротить змейку."};
-                  } else {
+                  } else if (targetLevel == 10) {
                       introTitle = "Стадия 10: Гнилые яблоки!";
                       introLines = new String[]{
                               "Осторожно: фиолетовое яблоко с «×» — ловушка.",
                               "Если съесть — змейка вырастет на +3!",
                               "Особенно опасно при зажатом ускорении."};
+                  } else if (targetLevel == 20) {
+                      introTitle = "Стадия 20: Исчезающие яблоки!";
+                      introLines = new String[]{
+                              "Обычные яблоки теперь со временем мигают",
+                              "и перепрыгивают в другое место.",
+                              "Успевай собирать их быстрее!"};
+                  } else if (targetLevel == 25) {
+                      introTitle = "Стадия 25: Больше ловушек!";
+                      introLines = new String[]{
+                              "На поле появляется сразу несколько гнилых яблок",
+                              "(до 2 с 25-й стадии и до 3 с 40-й).",
+                              "Будь внимательнее на высокой скорости!"};
+                  } else {
+                      introTitle = "Стадия 30: Жизни дороже!";
+                      introLines = new String[]{
+                              "Теперь +1 жизнь даётся за 30 яблок",
+                              "(с 40-й — за 40, с 50-й — за 50).",
+                              "Максимум жизней — 6."};
                   }
                   stageIntroActive = true;
                   return true;
@@ -1378,12 +1397,31 @@ jobs:
               }
 
               private float baseDelay() {
-                  return Math.max(80, 190 - level * 10);
+                  if (level <= 11) return 190 - level * 10;
+                  return Math.max(52f, 80f - (level - 11) * 1.2f);
               }
 
               private long tickDelay() {
                   float base = baseDelay();
-                  return (long) (boosting ? Math.max(35f, base / BOOST_FACTOR) : base);
+                  return (long) (boosting ? Math.max(28f, base / BOOST_FACTOR) : base);
+              }
+
+              private int applesPerLife() {
+                  if (level >= 50) return 50;
+                  if (level >= 40) return 40;
+                  if (level >= 30) return 30;
+                  return 20;
+              }
+
+              private int maxRottenCount() {
+                  if (level >= 40) return 3;
+                  if (level >= 25) return 2;
+                  return 1;
+              }
+
+              private float normalAppleLife() {
+                  float secs = Math.max(5.5f, 8.0f - (level - 20) * 0.1f);
+                  return secs * 1000f / baseDelay();
               }
 
               private float age(int[] f) {
@@ -1643,6 +1681,7 @@ jobs:
                       level = 1;
                       score = 0;
                       lives = START_LIVES;
+                      applesSinceLife = 0;
                       stageIntroActive = false;
                       startLevel();
                       showToast("Режим сменён — с 1 уровня");
@@ -1834,6 +1873,12 @@ jobs:
                   return false;
               }
 
+              private int countType(int type) {
+                  int n = 0;
+                  for (int[] f : foods) if (f[2] == type) n++;
+                  return n;
+              }
+
               private void spawnSingle(int type) {
                   for (int tries = 0; tries < 30; tries++) {
                       int x = rnd.nextInt(cols), y = rnd.nextInt(rows);
@@ -1857,7 +1902,7 @@ jobs:
               private void refillFoods() {
                   while (normalCount() < appleCount()) {
                       int x = rnd.nextInt(cols), y = rnd.nextInt(rows);
-                      if (isFree(x, y)) foods.add(new int[]{x, y, 0, 0});
+                      if (isFree(x, y)) foods.add(new int[]{x, y, 0, (int) (clock * 100)});
                   }
                   if (!hasType(1) && ticks > 0 && rnd.nextInt(100) < 25) spawnBig();
               }
@@ -1896,6 +1941,7 @@ jobs:
                   float dt = tickDelay() / baseDelay();
                   float prevClock = clock;
                   clock += dt;
+                  boolean needRefill = false;
                   for (int i = foods.size() - 1; i >= 0; i--) {
                       int[] f = foods.get(i);
                       if (f[2] == 3 && age(f) > BOMB_FUSE) {
@@ -1903,16 +1949,20 @@ jobs:
                           boomUntil = System.currentTimeMillis() + 600;
                           foods.remove(i);
                           sound.play(themeIdx, SoundEngine.EXPLODE);
+                      } else if (f[2] == 0 && level >= 20 && age(f) > normalAppleLife()) {
+                          foods.remove(i);
+                          needRefill = true;
                       } else if ((f[2] == 1 && age(f) > BIG_LIFE)
                               || ((f[2] == 2 || f[2] == 4 || f[2] == 5) && age(f) > BONUS_LIFE)) {
                           foods.remove(i);
                       }
                   }
+                  if (needRefill) refillFoods();
                   if (!hasType(1) && rnd.nextFloat() < dt / 60f) spawnBig();
                   if (!hasType(2) && rnd.nextFloat() < dt / 90f) spawnSingle(2);
                   if (level >= 2 && bombIdx < 0 && !hasType(3) && rnd.nextFloat() < dt / 110f) spawnSingle(3);
                   if (level >= 5 && biteLeftMs() == 0 && !hasType(4) && rnd.nextFloat() < dt / 120f) spawnSingle(4);
-                  if (level >= 10 && !hasType(5) && rnd.nextFloat() < dt / 80f) spawnSingle(5);
+                  if (level >= 10 && countType(5) < maxRottenCount() && rnd.nextFloat() < dt / (level >= 25 ? 55f : 80f)) spawnSingle(5);
 
                   int fi = foodAt(nx, ny);
                   int type = fi >= 0 ? foods.get(fi)[2] : -1;
@@ -1977,9 +2027,13 @@ jobs:
                       addPopup(big ? "-5" : "-2", nx, ny, big ? th.big : th.accent);
                       performHapticFeedback(big ? HapticFeedbackConstants.LONG_PRESS
                               : HapticFeedbackConstants.KEYBOARD_TAP);
-                      if (score % APPLES_PER_LIFE == 0) {
-                          lives++;
-                          showToast("+1 жизнь!");
+                      applesSinceLife++;
+                      if (applesSinceLife >= applesPerLife()) {
+                          applesSinceLife = 0;
+                          if (lives < MAX_LIVES) {
+                              lives++;
+                              showToast("+1 жизнь!");
+                          }
                       }
                       if (snake.size() <= GOAL_LENGTH) { levelDone(); return; }
                       sound.play(themeIdx, big ? SoundEngine.BIG_APPLE : SoundEngine.APPLE);
@@ -2112,7 +2166,7 @@ jobs:
                   if (state == PLAY || state == READY || System.currentTimeMillis() - lastEnd < 500) return;
                   boolean resume = state == PAUSED;
                   if (state == OVER) {
-                      level = 1; score = 0; lives = START_LIVES;
+                      level = 1; score = 0; lives = START_LIVES; applesSinceLife = 0;
                       startLevel();
                   } else if (state == LEVEL_DONE) {
                       level++;
@@ -2667,6 +2721,7 @@ jobs:
                           c.drawCircle(bx + cell * 0.25f, by - cell * 0.85f, cell * 0.2f, paint);
                           continue;
                       }
+                      if (level >= 20 && normalAppleLife() - age(f) < (2000f / baseDelay()) && blinkOff()) continue;
                       float fx = offX + (f[0] + 0.5f) * cell, fy = offY + (f[1] + 0.5f) * cell;
                       if (th.hollowApple) {
                           paint.setStyle(Paint.Style.STROKE);
@@ -3048,7 +3103,7 @@ jobs:
                               "Бомба (2+ ур.): считай таймер, глотай вовремя.",
                               "Зубы (5+ ур.): 5 сек. — можно прокусить себя.",
                               "Ловушка (10+ ур.): гнилое яблоко даст +3.",
-                              "3 жизни, +1 жизнь за каждые 20 яблок."};
+                              "До 6 жизней (+1 за 20 яблок, с 30 ур. дороже)."};
                   } else {
                       lines = new String[]{
                               "Уровень " + level,
