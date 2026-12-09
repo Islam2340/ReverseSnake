@@ -2246,13 +2246,13 @@ jobs:
                           } else if (ctrl == CTRL_ARC_PAIR && arcTopId == -1 && inCircle(x, y, arcTopX, arcTopY, arcR)) {
                               arcTopId = id;
                               if (wasPlaying) {
-                                  turnRel(true);
+                                  turnRel(false);
                                   performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                               }
                           } else if (ctrl == CTRL_ARC_PAIR && arcBotId == -1 && inCircle(x, y, arcBotX, arcBotY, arcR)) {
                               arcBotId = id;
                               if (wasPlaying) {
-                                  turnRel(false);
+                                  turnRel(true);
                                   performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                               }
                           } else if (inCircle(x, y, btnX, btnY, btnR)) {
@@ -2860,10 +2860,10 @@ jobs:
                   boolean topPr = arcTopId != -1;
                   boolean botPr = arcBotId != -1;
                   drawBtn(c, arcTopX, arcTopY, arcR, topPr ? th.onTurnBg : th.btnBg, topPr ? th.onStroke : th.btnStroke);
-                  drawCurvedArrow(c, arcTopX, arcTopY, arcR * 0.46f, true, topPr ? th.onIcon : th.iconTurn);
+                  drawCurvedArrow(c, arcTopX, arcTopY, arcR * 0.46f, false, topPr ? th.onIcon : th.iconTurn);
 
                   drawBtn(c, arcBotX, arcBotY, arcR, botPr ? th.onTurnBg : th.btnBg, botPr ? th.onStroke : th.btnStroke);
-                  drawCurvedArrow(c, arcBotX, arcBotY, arcR * 0.46f, false, botPr ? th.onIcon : th.iconTurn);
+                  drawCurvedArrow(c, arcBotX, arcBotY, arcR * 0.46f, true, botPr ? th.onIcon : th.iconTurn);
               }
 
               private void drawPad(Canvas c) {
